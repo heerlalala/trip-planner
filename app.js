@@ -139,13 +139,15 @@ function initMap() {
     // Create tile layers
     state.streetLayer = L.tileLayer(CONFIG.map.tileLayer, {
         attribution: CONFIG.map.attribution,
-        maxZoom: 19
+        maxZoom: 19,
+        updateWhenZooming: false
     });
 
     // Satellite layer (using ESRI World Imagery - free for non-commercial use)
     state.satelliteLayer = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {
         attribution: '&copy; Esri &mdash; Source: Esri, DigitalGlobe, GeoEye, Earthstar Geographics',
-        maxZoom: 19
+        maxZoom: 19,
+        updateWhenZooming: false
     });
 
     // Add street layer by default
@@ -164,7 +166,8 @@ function initMap() {
             },
             () => {
                 console.log('Geolocation not available, using default center');
-            }
+            },
+            { timeout: 5000, maximumAge: 600000 }
         );
     }
 }
@@ -285,7 +288,15 @@ function initEventListeners() {
     document.getElementById('days-increase').addEventListener('click', () => adjustDays(1));
 
     // Budget slider
-    document.getElementById('budget-slider').addEventListener('input', handleBudgetChange);
+    let budgetFrame = null;
+    document.getElementById('budget-slider').addEventListener('input', (e) => {
+        const target = e.target;
+        if (budgetFrame) return;
+        budgetFrame = requestAnimationFrame(() => {
+            budgetFrame = null;
+            handleBudgetChange({ target });
+        });
+    });
 
     // Add stop button
     document.getElementById('add-stop-btn').addEventListener('click', enableAddStopMode);
@@ -330,10 +341,8 @@ function initEventListeners() {
             sidebar.classList.remove('expanded');
             mobileMenuToggle?.classList.remove('active');
         }
-        // Invalidate map size on resize
-        if (state.map) {
-            state.map.invalidateSize();
-        }
+        // Invalidate map size on resize (debounced)
+        debouncedInvalidateSize();
     });
 
     // POI Filter Widget - Close button
@@ -360,6 +369,27 @@ function initEventListeners() {
 // SEARCH FUNCTIONALITY
 // ========================================
 
+const geocodeCache = new Map();
+const geocodeControllers = {};
+
+async function geocode(query, type) {
+    const key = query.toLowerCase();
+    if (geocodeCache.has(key)) return geocodeCache.get(key);
+
+    // Cancel any in-flight lookup of the same type so stale responses never overwrite newer ones
+    if (geocodeControllers[type]) geocodeControllers[type].abort();
+    const controller = new AbortController();
+    geocodeControllers[type] = controller;
+
+    const response = await fetch(
+        `${CONFIG.search.nominatimUrl}?format=json&q=${encodeURIComponent(query)}&limit=5&addressdetails=1`,
+        { signal: controller.signal }
+    );
+    const results = await response.json();
+    if (Array.isArray(results)) geocodeCache.set(key, results);
+    return results;
+}
+
 async function handleSearch(e, type = 'destination') {
     const query = e.target.value.trim();
 
@@ -373,12 +403,10 @@ async function handleSearch(e, type = 'destination') {
     const icon = wrapper ? wrapper.querySelector('.search-icon') : null;
     const originalEmoji = type === 'origin' ? '🟢' : '🔴';
     if (icon) icon.textContent = '⏳';
+    let aborted = false;
 
     try {
-        const response = await fetch(
-            `${CONFIG.search.nominatimUrl}?format=json&q=${encodeURIComponent(query)}&limit=5&addressdetails=1`
-        );
-        const results = await response.json();
+        const results = await geocode(query, type);
 
         if (type === 'origin') {
             state.search.originResults = results;
@@ -387,9 +415,10 @@ async function handleSearch(e, type = 'destination') {
         }
         displaySearchResults(results, type);
     } catch (error) {
-        console.error('Search error:', error);
+        if (error.name === 'AbortError') aborted = true;
+        else console.error('Search error:', error);
     } finally {
-        if (icon) icon.textContent = originalEmoji;
+        if (icon && !aborted) icon.textContent = originalEmoji;
     }
 }
 
@@ -402,12 +431,10 @@ async function executeImmediateSearch(inputElement, type, shouldFly = true) {
     const icon = wrapper ? wrapper.querySelector('.search-icon') : null;
     const originalEmoji = type === 'origin' ? '🟢' : '🔴';
     if (icon) icon.textContent = '⏳';
+    let aborted = false;
 
     try {
-        const response = await fetch(
-            `${CONFIG.search.nominatimUrl}?format=json&q=${encodeURIComponent(query)}&limit=5&addressdetails=1`
-        );
-        const results = await response.json();
+        const results = await geocode(query, type);
 
         if (type === 'origin') {
             state.search.originResults = results;
@@ -422,9 +449,10 @@ async function executeImmediateSearch(inputElement, type, shouldFly = true) {
             selectLocation(results[0], type, shouldFly);
         }
     } catch (error) {
-        console.error('Search error:', error);
+        if (error.name === 'AbortError') aborted = true;
+        else console.error('Search error:', error);
     } finally {
-        if (icon) icon.textContent = originalEmoji;
+        if (icon && !aborted) icon.textContent = originalEmoji;
     }
 }
 
@@ -566,7 +594,7 @@ function handleBudgetChange(e) {
     // Auto-update travel costs and AI advice if visible
     const itineraryPanel = document.getElementById('itinerary-panel');
     if (itineraryPanel && itineraryPanel.style.display !== 'none') {
-        renderTravelCostsAndAIAdvice();
+        debouncedRenderCosts();
     }
 }
 
@@ -756,32 +784,44 @@ function updateStopsList() {
     }).join('');
 }
 
-async function getOSRMRoute(coordinates) {
+const osrmCache = new Map();
+
+async function getOSRMRoute(coordinates, signal) {
     if (coordinates.length < 2) return null;
     const coordsString = coordinates.map(c => `${c[1]},${c[0]}`).join(';');
+    if (osrmCache.has(coordsString)) return osrmCache.get(coordsString);
     const url = `https://router.project-osrm.org/route/v1/driving/${coordsString}?overview=full&geometries=geojson`;
 
     try {
-        const response = await fetch(url);
+        const response = await fetch(url, { signal });
         const data = await response.json();
         if (data.code === 'Ok' && data.routes && data.routes.length > 0) {
             const route = data.routes[0];
             const distanceKm = route.distance / 1000;
             const durationSec = route.duration;
             const geojson = route.geometry;
-            return {
+            const result = {
                 coordinates: geojson.coordinates.map(c => [c[1], c[0]]),
                 distance: distanceKm,
                 duration: durationSec
             };
+            osrmCache.set(coordsString, result);
+            return result;
         }
     } catch (e) {
-        console.error("OSRM routing failed, falling back to straight lines:", e);
+        if (e.name !== 'AbortError') {
+            console.error("OSRM routing failed, falling back to straight lines:", e);
+        }
     }
     return null;
 }
 
 async function updateRoute() {
+    // Cancel any routing request still in flight; only the newest one may draw
+    if (state.route.controller) state.route.controller.abort();
+    const controller = new AbortController();
+    state.route.controller = controller;
+
     // Remove existing polyline
     if (state.route.polyline) {
         state.map.removeLayer(state.route.polyline);
@@ -805,7 +845,8 @@ async function updateRoute() {
     state.map.fitBounds(state.route.polyline.getBounds().pad(0.1));
 
     // Try OSRM routing
-    const osrmData = await getOSRMRoute(latlngs);
+    const osrmData = await getOSRMRoute(latlngs, controller.signal);
+    if (controller.signal.aborted) return; // superseded by a newer updateRoute()
     if (osrmData) {
         state.map.removeLayer(state.route.polyline);
         state.route.polyline = L.polyline(osrmData.coordinates, {
@@ -950,6 +991,64 @@ async function explorePlaces() {
     }
 }
 
+const overpassCache = new Map();
+
+function fetchOverpass(query, servers, onError) {
+    if (overpassCache.has(query)) return Promise.resolve(overpassCache.get(query));
+
+    const HEDGE_DELAY_MS = 4000;
+    const TIMEOUT_MS = 20000;
+    const controllers = [];
+    const starters = [];
+    const timers = [];
+    let finished = false;
+
+    const attempts = servers.map((url, i) => new Promise((resolve, reject) => {
+        const controller = new AbortController();
+        controllers.push(controller);
+        let started = false;
+
+        starters[i] = async () => {
+            if (started || finished) return;
+            started = true;
+            const killTimer = setTimeout(() => controller.abort(), TIMEOUT_MS);
+            timers.push(killTimer, setTimeout(() => starters[i + 1] && starters[i + 1](), HEDGE_DELAY_MS));
+            try {
+                const response = await fetch(url, {
+                    method: 'POST',
+                    body: `data=${encodeURIComponent(query)}`,
+                    signal: controller.signal
+                });
+                if (!response.ok) throw new Error(`HTTP ${response.status} ${response.statusText}`);
+                const json = await response.json();
+                if (!json || !json.elements) throw new Error('Malformed Overpass response');
+                resolve(json);
+            } catch (e) {
+                if (!finished) {
+                    onError(e.message);
+                    console.warn(`Failed to fetch from ${url}, trying next server...`, e);
+                    if (starters[i + 1]) starters[i + 1](); // fail fast to the next server
+                }
+                reject(e);
+            } finally {
+                clearTimeout(killTimer);
+            }
+        };
+    }));
+
+    starters[0]();
+
+    return Promise.any(attempts).then(json => {
+        if (overpassCache.size >= 20) overpassCache.delete(overpassCache.keys().next().value);
+        overpassCache.set(query, json);
+        return json;
+    }).finally(() => {
+        finished = true;
+        timers.forEach(clearTimeout);
+        controllers.forEach(c => c.abort()); // cancel losers
+    });
+}
+
 async function fetchPOIsInBulk(searchPoints, categories) {
     if (searchPoints.length === 0 || categories.length === 0) return;
 
@@ -1022,7 +1121,8 @@ async function fetchPOIsInBulk(searchPoints, categories) {
     out body 100;
   `;
 
-    // Try primary and fallback Overpass servers
+    // Try primary and fallback Overpass servers (hedged: the next server starts early
+    // if the current one fails or is slow, and the first good response wins)
     const servers = [
         CONFIG.overpass.url,
         'https://lz4.overpass-api.de/api/interpreter',
@@ -1030,28 +1130,15 @@ async function fetchPOIsInBulk(searchPoints, categories) {
         'https://overpass.kumi.systems/api/interpreter'
     ];
 
-    let success = false;
     let data = null;
     let errorDetails = null;
+    let success = false;
 
-    for (const url of servers) {
-        try {
-            console.log(`Fetching POIs from: ${url}`);
-            const response = await fetch(url, {
-                method: 'POST',
-                body: `data=${encodeURIComponent(query)}`
-            });
-            if (response.ok) {
-                data = await response.json();
-                success = true;
-                break;
-            } else {
-                errorDetails = `HTTP ${response.status} ${response.statusText}`;
-            }
-        } catch (e) {
-            console.warn(`Failed to fetch from ${url}, trying next server...`, e);
-            errorDetails = e.message;
-        }
+    try {
+        data = await fetchOverpass(query, servers, (msg) => { errorDetails = msg; });
+        success = true;
+    } catch (e) {
+        errorDetails = errorDetails || e.message;
     }
 
     if (success && data && data.elements) {
@@ -1353,18 +1440,13 @@ function generateSimulatedPOIs(searchPoints, categories) {
     });
 }
 
-function createPOIMarker(poi, category) {
-    const poiType = POI_TYPES[category];
-    const name = poi.tags?.name || poiType.name;
+const poiIconCache = {};
 
-    // Assign random budget level (in real app, this would come from data)
-    const budget = Math.ceil(Math.random() * 4);
-    const budgetInfo = BUDGET_LEVELS[budget];
-
-    // Create custom icon
-    const icon = L.divIcon({
-        className: 'poi-marker-icon',
-        html: `
+function getPOIIcon(category, poiType) {
+    if (!poiIconCache[category]) {
+        poiIconCache[category] = L.divIcon({
+            className: 'poi-marker-icon',
+            html: `
       <div style="
         width: 32px;
         height: 32px;
@@ -1379,9 +1461,23 @@ function createPOIMarker(poi, category) {
         cursor: pointer;
       ">${poiType.icon}</div>
     `,
-        iconSize: [32, 32],
-        iconAnchor: [16, 16]
-    });
+            iconSize: [32, 32],
+            iconAnchor: [16, 16]
+        });
+    }
+    return poiIconCache[category];
+}
+
+function createPOIMarker(poi, category) {
+    const poiType = POI_TYPES[category];
+    const name = poi.tags?.name || poiType.name;
+
+    // Assign random budget level (in real app, this would come from data)
+    const budget = Math.ceil(Math.random() * 4);
+    const budgetInfo = BUDGET_LEVELS[budget];
+
+    // Reuse one icon per category instead of building a new one for every marker
+    const icon = getPOIIcon(category, poiType);
 
     const marker = L.marker([poi.lat, poi.lon], {
         icon,
@@ -1404,7 +1500,8 @@ function createPOIMarker(poi, category) {
     const reviewCount = Math.floor(Math.random() * 500) + 50;
 
     // Create enhanced popup content
-    const popupContent = `
+    // Popup HTML is built lazily, only when a marker is actually opened
+    const buildPopup = () => `
     <div class="poi-popup enhanced">
       <div class="poi-popup-image" style="background: linear-gradient(135deg, ${poiType.color}40, ${poiType.color}20);">
         <span class="poi-popup-emoji">${poiType.icon}</span>
@@ -1436,7 +1533,7 @@ function createPOIMarker(poi, category) {
     </div>
   `;
 
-    marker.bindPopup(popupContent, { maxWidth: 300, className: 'enhanced-popup' });
+    marker.bindPopup(buildPopup, { maxWidth: 300, className: 'enhanced-popup' });
     state.markers.pois.push(marker);
 }
 
@@ -2256,6 +2353,12 @@ function debounce(func, wait) {
         timeout = setTimeout(later, wait);
     };
 }
+
+const debouncedInvalidateSize = debounce(() => {
+    if (state.map) state.map.invalidateSize();
+}, 150);
+
+const debouncedRenderCosts = debounce(() => renderTravelCostsAndAIAdvice(), 150);
 
 // Make removeStop available globally for onclick handlers
 window.removeStop = removeStop;

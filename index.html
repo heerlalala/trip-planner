@@ -8,6 +8,13 @@
     content="Plan your perfect trip with interactive maps, route planning, and discover amazing places along the way. From economy to luxury, find spots that match your budget.">
   <title>Voyage - Smart Trip Planner</title>
 
+  <!-- Warm up connections to third-party origins used on first paint / first interaction -->
+  <link rel="preconnect" href="https://unpkg.com" crossorigin>
+  <link rel="preconnect" href="https://tile.openstreetmap.org" crossorigin>
+  <link rel="dns-prefetch" href="https://nominatim.openstreetmap.org">
+  <link rel="dns-prefetch" href="https://router.project-osrm.org">
+  <link rel="dns-prefetch" href="https://overpass-api.de">
+
   <!-- Google Fonts -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -323,10 +330,10 @@
   </div>
 
   <!-- Leaflet JS -->
-  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" defer></script>
 
   <!-- App Script -->
-  <script src="app.js"></script>
+  <script src="app.js" defer></script>
 </body>
 
 </html>

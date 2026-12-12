@@ -1861,6 +1861,17 @@ h4 {
     animation: routeFlow 1s linear infinite;
 }
 
+/* Avoid repainting a long route polyline every frame while the map zooms, or for users who prefer less motion */
+.leaflet-zoom-anim .route-line-animated {
+    animation-play-state: paused;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .route-line-animated {
+        animation: none;
+    }
+}
+
 @keyframes routeFlow {
     to {
         stroke-dashoffset: -20;
