@@ -37,6 +37,12 @@ const POI_TYPES = {
         tags: ['amenity=cafe', 'shop=coffee'],
         name: 'Cafe'
     },
+    dessert: {
+        icon: '🍦',
+        color: '#fb7185',
+        tags: ['amenity=ice_cream', 'shop=ice_cream', 'shop=confectionery', 'shop=pastry', 'shop=chocolate'],
+        name: 'Ice cream & Dessert'
+    },
     shop: {
         icon: '🛍️',
         color: '#3b82f6',
@@ -127,7 +133,7 @@ const STYLE_CATEGORIES = {
     adventure: ['adventure', 'nature'],
     relaxed: ['nature', 'cafe'],
     cultural: ['landmark'],
-    foodie: ['food', 'cafe'],
+    foodie: ['food', 'cafe', 'dessert'],
     nature: ['nature'],
     nightlife: ['nightlife'],
     shopping: ['shop'],
@@ -453,7 +459,10 @@ function initEventListeners() {
     });
 
     // Explore button
-    document.getElementById('explore-btn').addEventListener('click', explorePlaces);
+    document.getElementById('explore-btn').addEventListener('click', () => {
+        if (window.openTripPlanner) window.openTripPlanner();
+        else explorePlaces();
+    });
 
     // Sidebar toggle (collapse/expand)
     const sidebarToggle = document.getElementById('sidebar-toggle');
@@ -1161,7 +1170,13 @@ async function explorePlaces() {
 
 const overpassCache = new Map();
 const OVERPASS_STORAGE_KEY = 'voyage.overpass.v1';
-const OVERPASS_CACHE_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
+const OVERPASS_SERVERS = [
+    CONFIG.overpass.url,
+    'https://lz4.overpass-api.de/api/interpreter',
+    'https://z.overpass-api.de/api/interpreter',
+    'https://overpass.kumi.systems/api/interpreter'
+];
+const OVERPASS_CACHE_TTL_MS = 60 * 60 * 1000; // 1 hour (open/closed status is always computed live)
 const OVERPASS_CACHE_MAX_ENTRIES = 8;
 
 // Small string hash so cache keys stay short (cyrb53)
@@ -1343,12 +1358,7 @@ async function fetchPOIsInBulk(searchPoints, categories) {
 
     // Try primary and fallback Overpass servers (hedged: the next server starts early
     // if the current one fails or is slow, and the first good response wins)
-    const servers = [
-        CONFIG.overpass.url,
-        'https://lz4.overpass-api.de/api/interpreter',
-        'https://z.overpass-api.de/api/interpreter',
-        'https://overpass.kumi.systems/api/interpreter'
-    ];
+    const servers = OVERPASS_SERVERS;
 
     let data = null;
     let errorDetails = null;
@@ -1399,6 +1409,9 @@ function getQLStatementsForCategory(category, scope) {
         statements.push(`node${scope}["amenity"~"restaurant|food_court"];`);
     } else if (category === 'cafe') {
         statements.push(`node${scope}["amenity"="cafe"];`);
+    } else if (category === 'dessert') {
+        statements.push(`node${scope}["amenity"="ice_cream"];`);
+        statements.push(`node${scope}["shop"~"ice_cream|confectionery|pastry|chocolate"];`);
     } else if (category === 'shop') {
         statements.push(`node${scope}["shop"~"supermarket|convenience|mall"];`);
     } else if (category === 'luxury') {
@@ -1688,6 +1701,12 @@ function getPOIIcon(category, poiType) {
     return poiIconCache[category];
 }
 
+function escapeHTML(v) {
+    return String(v == null ? '' : v).replace(/[&<>"']/g, c => (
+        { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]
+    ));
+}
+
 function createPOIMarker(poi, category) {
     const poiType = POI_TYPES[category];
     const name = poi.tags?.name || poiType.name;
@@ -1714,10 +1733,8 @@ function createPOIMarker(poi, category) {
     const website = poi.tags?.website || poi.tags?.['contact:website'] || '';
     const openingHours = poi.tags?.opening_hours || '';
 
-    // Generate random but consistent price range for demo
-    const priceRange = budget <= 2 ? '₹200 - ₹500' : budget === 3 ? '₹500 - ₹1500' : '₹1500+';
-    const rating = (3.5 + Math.random() * 1.5).toFixed(1);
-    const reviewCount = Math.floor(Math.random() * 500) + 50;
+    const safeWebsite = /^https?:\/\//i.test(website) ? website : '';
+    const mapsUrl = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(name)}%20${poi.lat}%2C${poi.lon}`;
 
     // Create enhanced popup content
     // Popup HTML is built lazily, only when a marker is actually opened
@@ -1729,26 +1746,18 @@ function createPOIMarker(poi, category) {
       <div class="poi-popup-content">
         <div class="poi-popup-header">
           <div class="poi-popup-info">
-            <h4>${name}</h4>
-            <div class="poi-popup-type">${poiType.name}${cuisine ? ' • ' + cuisine.split(';')[0] : ''}</div>
+            <h4>${escapeHTML(name)}</h4>
+            <div class="poi-popup-type">${poiType.name}${cuisine ? ' • ' + escapeHTML(cuisine.split(';')[0].replace(/_/g, ' ')) : ''}</div>
           </div>
         </div>
         <div class="poi-popup-details">
-          ${locality ? `<div class="poi-detail"><span>📍</span> ${locality}${address ? ', ' + address : ''}</div>` : ''}
-          <div class="poi-detail"><span>💰</span> ${priceRange} for two</div>
-          ${openingHours ? `<div class="poi-detail"><span>🕐</span> ${openingHours}</div>` : ''}
-          ${phone ? `<div class="poi-detail"><span>📞</span> ${phone}</div>` : ''}
+          ${window.VoyagePlanner ? window.VoyagePlanner.statusHTML(poi.tags || {}) : ''}
+          ${openingHours ? `<div class="poi-detail"><span>🕐</span> ${escapeHTML(openingHours)}</div>` : ''}
+          ${locality ? `<div class="poi-detail"><span>📍</span> ${escapeHTML(locality)}${address ? ', ' + escapeHTML(address) : ''}</div>` : ''}
+          ${phone ? `<div class="poi-detail"><span>📞</span> ${escapeHTML(phone)}</div>` : ''}
         </div>
-        <div class="poi-popup-footer">
-          <div class="poi-rating">
-            <span class="rating-badge">★ ${rating}</span>
-            <span class="count">(${reviewCount} reviews)</span>
-          </div>
-          <span class="poi-budget-badge ${budgetInfo.class}">
-            ${budgetInfo.symbol}
-          </span>
-        </div>
-        ${website ? `<a href="${website}" target="_blank" class="poi-website-btn">Visit Website →</a>` : ''}
+        <a href="${escapeHTML(mapsUrl)}" target="_blank" rel="noopener noreferrer" class="poi-website-btn">🗺️ Reviews &amp; photos on Google Maps →</a>
+        ${safeWebsite ? `<a href="${escapeHTML(safeWebsite)}" target="_blank" rel="noopener noreferrer" class="poi-website-btn">Visit Website →</a>` : ''}
       </div>
     </div>
   `;

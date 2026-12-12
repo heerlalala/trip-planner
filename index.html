@@ -214,6 +214,11 @@
               <span class="poi-icon">☕</span>
               <span class="poi-label">Cafes</span>
             </label>
+            <label class="poi-category" data-category="dessert">
+              <input type="checkbox">
+              <span class="poi-icon">🍦</span>
+              <span class="poi-label">Desserts</span>
+            </label>
             <label class="poi-category" data-category="shop">
               <input type="checkbox">
               <span class="poi-icon">🛍️</span>
@@ -257,12 +262,42 @@
           <span>✨</span> Explore Places
         </button>
 
+        <!-- Craving finder -->
+        <div class="glass-card craving-card" id="craving-card">
+          <div class="glass-card-header">
+            <div class="icon">🍦</div>
+            <h3>Craving something?</h3>
+          </div>
+          <div class="craving-chips" id="craving-chips">
+            <button type="button" class="craving-chip" data-craving="icecream">🍦 Ice cream</button>
+            <button type="button" class="craving-chip" data-craving="dessert">🍰 Desserts</button>
+            <button type="button" class="craving-chip" data-craving="coffee">☕ Coffee</button>
+            <button type="button" class="craving-chip" data-craving="pizza">🍕 Pizza</button>
+            <button type="button" class="craving-chip" data-craving="burger">🍔 Burgers</button>
+            <button type="button" class="craving-chip" data-craving="streetfood">🌮 Street food</button>
+            <button type="button" class="craving-chip" data-craving="biryani">🍛 Biryani</button>
+          </div>
+          <div class="craving-search">
+            <input type="text" id="craving-input" placeholder="Or type anything: falooda, brownie…" maxlength="30" aria-label="Search for a food or drink">
+            <button type="button" id="craving-go" class="craving-go">Search</button>
+          </div>
+          <div class="craving-where">
+            <select id="craving-where" aria-label="Search location">
+              <option value="map">📍 Around the map centre</option>
+              <option value="me">📡 Near my location</option>
+            </select>
+            <button type="button" id="craving-clear" class="craving-link">Clear</button>
+          </div>
+          <div class="craving-results" id="craving-results" aria-live="polite"></div>
+        </div>
+
         <!-- Itinerary Panel -->
         <div class="glass-card itinerary-panel" id="itinerary-panel" style="display: none;">
           <div class="glass-card-header">
             <div class="icon">📋</div>
             <h3>Your Itinerary</h3>
           </div>
+          <div id="trip-plan" class="trip-plan" aria-live="polite"></div>
           <div id="itinerary-content" class="itinerary-content">
             <!-- Itinerary will be generated here -->
           </div>
@@ -312,6 +347,11 @@
             <input type="checkbox" checked>
             <span class="checkbox-icon" style="background: var(--poi-cafe);">☕</span>
             <span>Cafes</span>
+          </label>
+          <label class="widget-checkbox" data-category="dessert">
+            <input type="checkbox">
+            <span class="checkbox-icon" style="background: #fb7185;">🍦</span>
+            <span>Ice cream & Desserts</span>
           </label>
           <label class="widget-checkbox" data-category="shop">
             <input type="checkbox">
@@ -363,6 +403,7 @@
 
   <!-- App Script -->
   <script src="app.js" defer></script>
+  <script src="planner.js" defer></script>
 </body>
 
 </html>
