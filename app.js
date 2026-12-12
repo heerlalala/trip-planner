@@ -528,7 +528,7 @@ async function geocode(query, type) {
     geocodeControllers[type] = controller;
 
     const response = await fetch(
-        `${CONFIG.search.nominatimUrl}?format=json&q=${encodeURIComponent(query)}&limit=5&addressdetails=1`,
+        `${CONFIG.search.nominatimUrl}?format=json&q=${encodeURIComponent(query)}&limit=5`,
         { signal: controller.signal }
     );
     const results = await response.json();
@@ -1081,8 +1081,14 @@ async function explorePlaces() {
     }
 
     const btn = document.getElementById('explore-btn');
-    btn.innerHTML = '<span class="spinner" style="width:18px;height:18px;border-width:2px;"></span> Searching...';
+    const spinnerHTML = '<span class="spinner" style="width:18px;height:18px;border-width:2px;"></span> ';
+    btn.innerHTML = spinnerHTML + 'Searching...';
     btn.disabled = true;
+    // Keep the user informed if the public map servers are slow
+    const progressTimers = [
+        setTimeout(() => { btn.innerHTML = spinnerHTML + 'Still searching...'; }, 4000),
+        setTimeout(() => { btn.innerHTML = spinnerHTML + 'Trying a faster server...'; }, 8000)
+    ];
 
     // Clear existing POI markers
     clearPOIMarkers();
@@ -1147,18 +1153,72 @@ async function explorePlaces() {
         console.error('Error fetching POIs:', error);
         alert('Error: ' + error.message + '\n' + (error.stack ? error.stack.split('\n').slice(0, 3).join('\n') : ''));
     } finally {
+        progressTimers.forEach(clearTimeout);
         btn.innerHTML = '<span>✨</span> Explore Places';
         btn.disabled = false;
     }
 }
 
 const overpassCache = new Map();
+const OVERPASS_STORAGE_KEY = 'voyage.overpass.v1';
+const OVERPASS_CACHE_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
+const OVERPASS_CACHE_MAX_ENTRIES = 8;
+
+// Small string hash so cache keys stay short (cyrb53)
+function hashString(str) {
+    let h1 = 0xdeadbeef, h2 = 0x41c6ce57;
+    for (let i = 0; i < str.length; i++) {
+        const ch = str.charCodeAt(i);
+        h1 = Math.imul(h1 ^ ch, 2654435761);
+        h2 = Math.imul(h2 ^ ch, 1597334677);
+    }
+    h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+    h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+    return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(36) + '-' + str.length;
+}
+
+function readPersistentOverpassCache() {
+    try {
+        return JSON.parse(localStorage.getItem(OVERPASS_STORAGE_KEY)) || {};
+    } catch (e) {
+        return {};
+    }
+}
+
+// Memory first, then localStorage (survives page reloads); stale entries are ignored
+function getCachedOverpass(query) {
+    if (overpassCache.has(query)) return overpassCache.get(query);
+    const entry = readPersistentOverpassCache()[hashString(query)];
+    if (entry && Date.now() - entry.t < OVERPASS_CACHE_TTL_MS) {
+        overpassCache.set(query, entry.d);
+        return entry.d;
+    }
+    return null;
+}
+
+function setCachedOverpass(query, json) {
+    if (overpassCache.size >= 20) overpassCache.delete(overpassCache.keys().next().value);
+    overpassCache.set(query, json);
+    try {
+        const store = readPersistentOverpassCache();
+        store[hashString(query)] = { t: Date.now(), d: json };
+        // keep only the newest few entries to stay well inside the storage quota
+        Object.entries(store)
+            .sort((a, b) => b[1].t - a[1].t)
+            .slice(OVERPASS_CACHE_MAX_ENTRIES)
+            .forEach(([key]) => delete store[key]);
+        localStorage.setItem(OVERPASS_STORAGE_KEY, JSON.stringify(store));
+    } catch (e) {
+        // storage full or unavailable: the in-memory cache still works
+    }
+}
 
 function fetchOverpass(query, servers, onError) {
-    if (overpassCache.has(query)) return Promise.resolve(overpassCache.get(query));
+    const cached = getCachedOverpass(query);
+    if (cached) return Promise.resolve(cached);
 
-    const HEDGE_DELAY_MS = 4000;
-    const TIMEOUT_MS = 20000;
+    const HEDGE_DELAY_MS = 2500;
+    const TIMEOUT_MS = 16000; // just above the 15s server-side query timeout
     const controllers = [];
     const starters = [];
     const timers = [];
@@ -1200,8 +1260,7 @@ function fetchOverpass(query, servers, onError) {
     starters[0]();
 
     return Promise.any(attempts).then(json => {
-        if (overpassCache.size >= 20) overpassCache.delete(overpassCache.keys().next().value);
-        overpassCache.set(query, json);
+        setCachedOverpass(query, json);
         return json;
     }).finally(() => {
         finished = true;
