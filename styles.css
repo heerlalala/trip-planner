@@ -1929,6 +1929,21 @@ h4 {
     color: var(--text-primary);
 }
 
+/* Multi-select cue: checkmark on every selected style */
+.style-option.active::after {
+    content: '✓';
+    margin-left: auto;
+    font-size: 0.8rem;
+    font-weight: 700;
+    color: var(--primary);
+}
+
+.style-hint {
+    margin: 0 0 var(--space-sm);
+    font-size: 0.75rem;
+    color: var(--text-muted, var(--text-secondary));
+}
+
 /* ========================================
    TRAVEL COST ESTIMATOR
 ======================================== */
@@ -2062,4 +2077,109 @@ h4 {
 
 .ai-block.saving {
     border-left-color: var(--accent-green);
+}
+
+/* ========================================
+   BUDGET INPUT (any amount / no limit)
+======================================== */
+.budget-input-container {
+    margin-top: var(--space-md);
+}
+
+.budget-input-row {
+    display: flex;
+    align-items: center;
+    gap: var(--space-sm);
+    background: var(--bg-elevated);
+    border: 1px solid transparent;
+    border-radius: var(--border-radius-md);
+    padding: 0 var(--space-md);
+    transition: border-color var(--transition-fast), opacity var(--transition-fast);
+}
+
+.budget-input-row:focus-within {
+    border-color: var(--primary);
+}
+
+.budget-currency {
+    color: var(--text-secondary);
+    font-weight: 600;
+}
+
+.budget-input {
+    flex: 1;
+    min-width: 0;
+    padding: var(--space-md) 0;
+    background: transparent;
+    border: none;
+    outline: none;
+    color: var(--text-primary);
+    font-size: 1rem;
+    font-family: inherit;
+}
+
+.budget-input:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
+}
+
+.budget-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-sm);
+    margin-top: var(--space-sm);
+}
+
+.budget-chip {
+    padding: 6px 12px;
+    background: var(--bg-elevated);
+    border: 1px solid transparent;
+    border-radius: 999px;
+    color: var(--text-secondary);
+    font-size: 0.75rem;
+    font-weight: 600;
+    font-family: inherit;
+    cursor: pointer;
+    transition: background var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast);
+}
+
+.budget-chip:hover {
+    background: rgba(99, 102, 241, 0.1);
+    border-color: rgba(99, 102, 241, 0.3);
+}
+
+.budget-chip.active {
+    background: rgba(99, 102, 241, 0.2);
+    border-color: var(--primary);
+    color: var(--text-primary);
+}
+
+.budget-unlimited {
+    display: flex;
+    align-items: center;
+    gap: var(--space-sm);
+    margin-top: var(--space-md);
+    color: var(--text-secondary);
+    font-size: 0.85rem;
+    font-weight: 500;
+    cursor: pointer;
+    user-select: none;
+}
+
+.budget-unlimited input {
+    width: 18px;
+    height: 18px;
+    accent-color: var(--primary);
+    cursor: pointer;
+}
+
+/* Budget meters mean nothing without a limit */
+.cost-content.no-budget .transit-meter {
+    display: none;
+}
+
+@media (max-width: 768px) {
+    .budget-input {
+        font-size: 16px; /* prevents iOS zoom on focus */
+    }
 }

@@ -112,11 +112,137 @@ const state = {
         destinationResults: []
     },
     selectedCategories: new Set(['food', 'cafe', 'landmark', 'nature']),
-    selectedStyle: 'adventure',
+    selectedStyles: new Set(['adventure']),
     isAddingStop: false,
     currentOrigin: null,
     currentDestination: null
 };
+
+// ========================================
+// TRAVEL STYLES (multi-select)
+// ========================================
+
+// POI categories that make sense for each style (auto-enabled in Explore when a style is switched on)
+const STYLE_CATEGORIES = {
+    adventure: ['adventure', 'nature'],
+    relaxed: ['nature', 'cafe'],
+    cultural: ['landmark'],
+    foodie: ['food', 'cafe'],
+    nature: ['nature'],
+    nightlife: ['nightlife'],
+    shopping: ['shop'],
+    luxury: ['luxury', 'hotel']
+};
+
+// Curated itinerary trail per style
+const TRAIL_THEMES = {
+    foodie: {
+        title: "Signature Gourmet Trail",
+        desc: "A curated culinary trail linking the finest local eateries and cozy cafés found along your route.",
+        color: '#f43f5e',
+        labels: ["Morning Break", "Signature Lunch", "Dinner Specialty"],
+        categories: ['food', 'cafe']
+    },
+    adventure: {
+        title: "Wild Quest Trail",
+        desc: "An active, outdoor-focused trail traversing scenic nature spots and high-energy local attractions.",
+        color: '#ec4899',
+        labels: ["Morning Trek", "Afternoon Action", "Sunset View"],
+        categories: ['adventure', 'nature']
+    },
+    cultural: {
+        title: "Chronicles Heritage Walk",
+        desc: "Immerse yourself in local history, heritage architecture, and monuments along your route.",
+        color: '#6366f1',
+        labels: ["Historical Highlight", "Architectural Wonder", "Local Landmark"],
+        categories: ['landmark']
+    },
+    relaxed: {
+        title: "Mindful Slow Escape",
+        desc: "A peaceful route designed to avoid crowds, focusing on tranquil parks, wellness, and quiet breaks.",
+        color: '#10b981',
+        labels: ["Serene Escape", "Cozy Retreat", "Sunset View"],
+        categories: ['luxury', 'cafe', 'nature']
+    },
+    nature: {
+        title: "Green Escape Trail",
+        desc: "A refreshing route through parks, beaches, and open green spaces along your journey.",
+        color: '#22c55e',
+        labels: ["Fresh Air Start", "Picnic Pause", "Golden Hour"],
+        categories: ['nature']
+    },
+    nightlife: {
+        title: "After Dark Trail",
+        desc: "Pubs, bars, and late-night hangouts to keep the evening alive.",
+        color: '#a855f7',
+        labels: ["Sundowner", "Night Out", "Last Call"],
+        categories: ['nightlife']
+    },
+    shopping: {
+        title: "Market & Mall Trail",
+        desc: "Malls, supermarkets, and shopping stops worth a detour along your route.",
+        color: '#3b82f6',
+        labels: ["Window Shopping", "Bargain Hunt", "Last-Minute Finds"],
+        categories: ['shop']
+    },
+    luxury: {
+        title: "Indulgence Trail",
+        desc: "Spas, boutiques, and upscale stays for a pampered journey.",
+        color: '#eab308',
+        labels: ["Spa Moment", "Boutique Browse", "Elegant Evening"],
+        categories: ['luxury', 'hotel']
+    }
+};
+
+// Generic (non-city-specific) route advice per style
+const STYLE_ROUTE_ADVICE = {
+    adventure: "Adventure routes often feature rugged terrain. Ensure your vehicle has decent ground clearance, keep offline maps downloaded, and carry an emergency tire inflator.",
+    relaxed: "Plan a relaxed pace with structured 20-minute rest breaks for every 2 hours of driving. Look for scenic bypasses instead of busy expressways.",
+    cultural: "Look out for historic transit links, such as local passenger ferries or vintage toy trains, which offer an authentic cultural introduction to the region.",
+    foodie: "Map your itinerary around iconic highway dhabas and historical street vendors. Avoid generic highway food courts to get the real local flavor.",
+    nature: "Start early to catch the best light and cooler temperatures, carry water and a basic first-aid kit, and check park timings and entry rules before heading out.",
+    nightlife: "Plan your return before the evening starts: book a cab in advance, avoid driving after drinking, and check closing times for venues along the way.",
+    shopping: "Visit markets early to beat the crowds and get better bargains, carry some cash for small vendors, and leave boot space for purchases.",
+    luxury: "Pre-book private transfers or chauffeured cars, confirm hotel check-in times in advance, and choose scenic expressway stretches over congested shortcuts."
+};
+
+// Spotlight tips for styles that have no city-specific text
+const EXTRA_STYLE_SPOTLIGHTS = {
+    nature: {
+        title: "🌲 Nature Spotlight: Parks & Open Skies",
+        advice: "Look for national parks, lakes, and sunrise viewpoints near your stops. Carry reusable water bottles, wear sturdy footwear, and respect wildlife and trail rules."
+    },
+    nightlife: {
+        title: "🍺 Nightlife Spotlight: Evenings Out",
+        advice: "Check reviews for rooftop bars, live-music venues, and lively night markets. Go in a group, keep a ride booked for the way back, and carry ID."
+    },
+    shopping: {
+        title: "🛍️ Shopping Spotlight: Markets & Malls",
+        advice: "Mix a big mall for comfort with a local bazaar for handicrafts, textiles, and street finds. Bargain politely at markets and compare prices before buying."
+    },
+    luxury: {
+        title: "💎 Luxury Spotlight: Pampered Stays",
+        advice: "Book a heritage hotel or spa resort in advance, ask about airport pick-ups and chef's-table dinners, and look for sunrise or sunset experiences included in the stay."
+    }
+};
+
+function getSelectedStyles() {
+    const styles = Array.from(state.selectedStyles);
+    return styles.length > 0 ? styles : ['adventure'];
+}
+
+// Switch on the POI categories that belong to a style (additive only, never turns anything off)
+function enableCategoriesForStyle(style) {
+    (STYLE_CATEGORIES[style] || []).forEach(category => {
+        if (state.selectedCategories.has(category)) return;
+        const el = document.querySelector(`.poi-category[data-category="${category}"]`);
+        if (!el) return;
+        const input = el.querySelector('input');
+        if (input) input.checked = true;
+        el.classList.add('active');
+        state.selectedCategories.add(category);
+    });
+}
 
 // ========================================
 // INITIALIZATION
@@ -267,17 +393,28 @@ function initEventListeners() {
         }
     });
 
-    // Travel style selectors
+    // Travel style selectors (multi-select: any number of styles, at least one stays on)
     document.querySelectorAll('.style-option').forEach(option => {
-        option.addEventListener('click', () => {
-            document.querySelectorAll('.style-option').forEach(opt => opt.classList.remove('active'));
-            option.classList.add('active');
-            const radio = option.querySelector('input[type="radio"]');
-            radio.checked = true;
-            state.selectedStyle = radio.value;
-            
-            // Auto refresh travel costs and AI advice if it's active
+        option.addEventListener('click', (e) => {
+            e.preventDefault(); // we manage checked state ourselves; avoids the label double-toggle
+            const input = option.querySelector('input[type="checkbox"]');
+            const style = input.value;
+            const turningOn = !state.selectedStyles.has(style);
+
+            if (!turningOn && state.selectedStyles.size === 1) return; // keep at least one style
+
+            if (turningOn) {
+                state.selectedStyles.add(style);
+                enableCategoriesForStyle(style);
+            } else {
+                state.selectedStyles.delete(style);
+            }
+            input.checked = turningOn;
+            option.classList.toggle('active', turningOn);
+
+            // Refresh itinerary trails, travel costs and AI advice if they are showing
             if (document.getElementById('itinerary-panel').style.display !== 'none') {
+                generateItinerary();
                 renderTravelCostsAndAIAdvice();
             }
         });
@@ -288,13 +425,22 @@ function initEventListeners() {
     document.getElementById('days-increase').addEventListener('click', () => adjustDays(1));
 
     // Budget slider
+    // Budget: free-form amount, quick-pick chips, and a "no limit" switch
     let budgetFrame = null;
-    document.getElementById('budget-slider').addEventListener('input', (e) => {
-        const target = e.target;
+    const scheduleBudgetUpdate = () => {
         if (budgetFrame) return;
         budgetFrame = requestAnimationFrame(() => {
             budgetFrame = null;
-            handleBudgetChange({ target });
+            handleBudgetChange();
+        });
+    };
+    document.getElementById('budget-input').addEventListener('input', scheduleBudgetUpdate);
+    document.getElementById('budget-unlimited').addEventListener('change', handleBudgetChange);
+    document.querySelectorAll('.budget-chip').forEach(chip => {
+        chip.addEventListener('click', () => {
+            document.getElementById('budget-unlimited').checked = false;
+            document.getElementById('budget-input').value = chip.dataset.budget;
+            handleBudgetChange();
         });
     });
 
@@ -578,15 +724,30 @@ function adjustDays(delta) {
 // BUDGET FILTER
 // ========================================
 
-function handleBudgetChange(e) {
-    const value = parseInt(e.target.value);
+// Returns a number (any size), Infinity for "no limit", or null if the box is empty/invalid
+function readBudgetFromUI() {
+    if (document.getElementById('budget-unlimited').checked) return Infinity;
+    const raw = parseFloat(document.getElementById('budget-input').value);
+    if (!Number.isFinite(raw)) return null;
+    return Math.max(1, Math.floor(raw));
+}
+
+function handleBudgetChange() {
+    const value = readBudgetFromUI();
+    if (value === null) return; // keep the previous budget while the box is empty or mid-edit
+
     state.trip.budget = value;
+    const unlimited = !Number.isFinite(value);
 
     // Update displayed budget value
     const budgetDisplay = document.getElementById('budget-value');
     if (budgetDisplay) {
-        budgetDisplay.textContent = value.toLocaleString('en-IN');
+        budgetDisplay.textContent = unlimited ? 'No limit ♾️' : '₹' + value.toLocaleString('en-IN');
     }
+    document.getElementById('budget-input').disabled = unlimited;
+    document.querySelectorAll('.budget-chip').forEach(chip => {
+        chip.classList.toggle('active', !unlimited && Number(chip.dataset.budget) === value);
+    });
 
     // Filter visible POIs
     filterPOIsByBudget();
@@ -1601,6 +1762,54 @@ function zoomToFitPOIs(center) {
 // ITINERARY GENERATION
 // ========================================
 
+function buildTrailStop(poi, label, color) {
+    return `
+                <div style="display: flex; align-items: center; gap: var(--space-sm); background: rgba(255, 255, 255, 0.03); padding: 8px 12px; border-radius: var(--border-radius-sm); border-left: 3px solid ${color};">
+                    <span style="font-size: 1.1rem;">${poi.icon}</span>
+                    <div style="display: flex; flex-direction: column;">
+                        <span style="font-size: 0.7rem; font-weight: 700; color: ${color}; text-transform: uppercase;">${label}</span>
+                        <span style="font-size: 0.8rem; color: var(--text-primary); font-weight: 500;">${poi.name}</span>
+                    </div>
+                </div>
+            `;
+}
+
+function buildTrailCard(title, desc, stopsHTML) {
+    return `
+            <div class="curated-trail-card" style="
+                background: linear-gradient(135deg, rgba(99, 102, 241, 0.15), rgba(168, 85, 247, 0.05));
+                border: 1px solid rgba(99, 102, 241, 0.2);
+                border-radius: var(--border-radius-md);
+                padding: var(--space-md);
+                margin-bottom: var(--space-lg);
+                box-shadow: 0 4px 20px rgba(99, 102, 241, 0.1);
+            ">
+                <div style="
+                    display: flex;
+                    align-items: center;
+                    gap: var(--space-sm);
+                    margin-bottom: var(--space-xs);
+                ">
+                    <span style="font-size: 1.25rem;">✨</span>
+                    <h4 style="margin: 0; color: var(--text-primary); font-size: 0.9rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px;">
+                        ${title}
+                    </h4>
+                </div>
+                <p style="
+                    font-size: 0.75rem;
+                    color: var(--text-secondary);
+                    line-height: 1.4;
+                    margin: 0 0 var(--space-sm) 0;
+                ">
+                    ${desc}
+                </p>
+                <div style="display: flex; flex-direction: column; gap: var(--space-xs);">
+                    ${stopsHTML}
+                </div>
+            </div>
+        `;
+}
+
 function generateItinerary(searchPoints) {
     const itineraryPanel = document.getElementById('itinerary-panel');
     const itineraryContent = document.getElementById('itinerary-content');
@@ -1610,7 +1819,7 @@ function generateItinerary(searchPoints) {
     // Calculate route distance (approximate)
     const routeDistance = calculateRouteDistance();
     const tripDays = state.trip.days;
-    const style = state.selectedStyle || 'adventure';
+    const selectedStyles = getSelectedStyles();
 
     // Get only visible (budget-matching) POIs and use their real place names
     const visiblePois = state.markers.pois.filter(marker => {
@@ -1640,134 +1849,30 @@ function generateItinerary(searchPoints) {
         </div>
     `;
 
-    // CURATED THEMATIC TRAILS SECTION (Unique & Different from Google Maps!)
-    let trailTitle = "";
-    let trailDesc = "";
-    let trailStopsHTML = "";
-    
-    // Filter POIs for different curated trails
-    const foodPois = pois.filter(p => p.category === 'food' || p.category === 'cafe');
-    const activePois = pois.filter(p => p.category === 'adventure' || p.category === 'nature');
-    const culturePois = pois.filter(p => p.category === 'landmark');
-    const chillPois = pois.filter(p => p.category === 'luxury' || p.category === 'cafe' || p.category === 'nature');
+    // CURATED THEMATIC TRAILS SECTION: one card for every selected travel style that has matching places
+    const trailCards = [];
+    selectedStyles.forEach(styleKey => {
+        const theme = TRAIL_THEMES[styleKey];
+        if (!theme) return;
+        const matching = pois.filter(p => theme.categories.includes(p.category)).slice(0, 3);
+        if (matching.length === 0) return;
+        trailCards.push(buildTrailCard(
+            theme.title,
+            theme.desc,
+            matching.map((poi, index) => buildTrailStop(poi, theme.labels[index], theme.color)).join('')
+        ));
+    });
 
-    if (style === 'foodie' && foodPois.length > 0) {
-        trailTitle = "Signature Gourmet Trail";
-        trailDesc = "A curated culinary trail linking the finest local eateries and cozy cafés found along your route.";
-        const spots = foodPois.slice(0, 3);
-        spots.forEach((poi, index) => {
-            const label = index === 0 ? "Morning Break" : index === 1 ? "Signature Lunch" : "Dinner Specialty";
-            trailStopsHTML += `
-                <div style="display: flex; align-items: center; gap: var(--space-sm); background: rgba(255, 255, 255, 0.03); padding: 8px 12px; border-radius: var(--border-radius-sm); border-left: 3px solid #f43f5e;">
-                    <span style="font-size: 1.1rem;">${poi.icon}</span>
-                    <div style="display: flex; flex-direction: column;">
-                        <span style="font-size: 0.7rem; font-weight: 700; color: #f43f5e; text-transform: uppercase;">${label}</span>
-                        <span style="font-size: 0.8rem; color: var(--text-primary); font-weight: 500;">${poi.name}</span>
-                    </div>
-                </div>
-            `;
-        });
-    } else if (style === 'adventure' && activePois.length > 0) {
-        trailTitle = "Wild Quest Trail";
-        trailDesc = "An active, outdoor-focused trail traversing scenic nature spots and high-energy local attractions.";
-        const spots = activePois.slice(0, 3);
-        spots.forEach((poi, index) => {
-            const label = index === 0 ? "Morning Trek" : index === 1 ? "Afternoon Action" : "Sunset View";
-            trailStopsHTML += `
-                <div style="display: flex; align-items: center; gap: var(--space-sm); background: rgba(255, 255, 255, 0.03); padding: 8px 12px; border-radius: var(--border-radius-sm); border-left: 3px solid #ec4899;">
-                    <span style="font-size: 1.1rem;">${poi.icon}</span>
-                    <div style="display: flex; flex-direction: column;">
-                        <span style="font-size: 0.7rem; font-weight: 700; color: #ec4899; text-transform: uppercase;">${label}</span>
-                        <span style="font-size: 0.8rem; color: var(--text-primary); font-weight: 500;">${poi.name}</span>
-                    </div>
-                </div>
-            `;
-        });
-    } else if (style === 'cultural' && culturePois.length > 0) {
-        trailTitle = "Chronicles Heritage Walk";
-        trailDesc = "Immerse yourself in local history, heritage architecture, and monuments along your route.";
-        const spots = culturePois.slice(0, 3);
-        spots.forEach((poi, index) => {
-            const label = index === 0 ? "Historical Highlight" : index === 1 ? "Architectural Wonder" : "Local Landmark";
-            trailStopsHTML += `
-                <div style="display: flex; align-items: center; gap: var(--space-sm); background: rgba(255, 255, 255, 0.03); padding: 8px 12px; border-radius: var(--border-radius-sm); border-left: 3px solid #6366f1;">
-                    <span style="font-size: 1.1rem;">${poi.icon}</span>
-                    <div style="display: flex; flex-direction: column;">
-                        <span style="font-size: 0.7rem; font-weight: 700; color: #6366f1; text-transform: uppercase;">${label}</span>
-                        <span style="font-size: 0.8rem; color: var(--text-primary); font-weight: 500;">${poi.name}</span>
-                    </div>
-                </div>
-            `;
-        });
-    } else if (style === 'relaxed' && chillPois.length > 0) {
-        trailTitle = "Mindful Slow Escape";
-        trailDesc = "A peaceful route designed to avoid crowds, focusing on tranquil parks, wellness, and quiet breaks.";
-        const spots = chillPois.slice(0, 3);
-        spots.forEach((poi, index) => {
-            const label = index === 0 ? "Serene Escape" : index === 1 ? "Cozy Retreat" : "Sunset View";
-            trailStopsHTML += `
-                <div style="display: flex; align-items: center; gap: var(--space-sm); background: rgba(255, 255, 255, 0.03); padding: 8px 12px; border-radius: var(--border-radius-sm); border-left: 3px solid #10b981;">
-                    <span style="font-size: 1.1rem;">${poi.icon}</span>
-                    <div style="display: flex; flex-direction: column;">
-                        <span style="font-size: 0.7rem; font-weight: 700; color: #10b981; text-transform: uppercase;">${label}</span>
-                        <span style="font-size: 0.8rem; color: var(--text-primary); font-weight: 500;">${poi.name}</span>
-                    </div>
-                </div>
-            `;
-        });
-    } else if (pois.length > 0) {
-        trailTitle = "Voyage Discovery Trail";
-        trailDesc = "A handpicked combination of top-rated landmarks, parks, and cafes discovered along your route.";
-        const spots = pois.slice(0, 3);
-        spots.forEach((poi, index) => {
-            const label = index === 0 ? "Explore First" : index === 1 ? "Local Favorite" : "Evening Rest";
-            trailStopsHTML += `
-                <div style="display: flex; align-items: center; gap: var(--space-sm); background: rgba(255, 255, 255, 0.03); padding: 8px 12px; border-radius: var(--border-radius-sm); border-left: 3px solid var(--accent);">
-                    <span style="font-size: 1.1rem;">${poi.icon}</span>
-                    <div style="display: flex; flex-direction: column;">
-                        <span style="font-size: 0.7rem; font-weight: 700; color: var(--accent); text-transform: uppercase;">${label}</span>
-                        <span style="font-size: 0.8rem; color: var(--text-primary); font-weight: 500;">${poi.name}</span>
-                    </div>
-                </div>
-            `;
-        });
+    // Nothing matched the selected styles: fall back to a general discovery trail
+    if (trailCards.length === 0 && pois.length > 0) {
+        const fallbackLabels = ["Explore First", "Local Favorite", "Evening Rest"];
+        trailCards.push(buildTrailCard(
+            "Voyage Discovery Trail",
+            "A handpicked combination of top-rated landmarks, parks, and cafes discovered along your route.",
+            pois.slice(0, 3).map((poi, index) => buildTrailStop(poi, fallbackLabels[index], 'var(--accent)')).join('')
+        ));
     }
-
-    if (trailTitle) {
-        html += `
-            <div class="curated-trail-card" style="
-                background: linear-gradient(135deg, rgba(99, 102, 241, 0.15), rgba(168, 85, 247, 0.05));
-                border: 1px solid rgba(99, 102, 241, 0.2);
-                border-radius: var(--border-radius-md);
-                padding: var(--space-md);
-                margin-bottom: var(--space-lg);
-                box-shadow: 0 4px 20px rgba(99, 102, 241, 0.1);
-            ">
-                <div style="
-                    display: flex;
-                    align-items: center;
-                    gap: var(--space-sm);
-                    margin-bottom: var(--space-xs);
-                ">
-                    <span style="font-size: 1.25rem;">✨</span>
-                    <h4 style="margin: 0; color: var(--text-primary); font-size: 0.9rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px;">
-                        ${trailTitle}
-                    </h4>
-                </div>
-                <p style="
-                    font-size: 0.75rem;
-                    color: var(--text-secondary);
-                    line-height: 1.4;
-                    margin: 0 0 var(--space-sm) 0;
-                ">
-                    ${trailDesc}
-                </p>
-                <div style="display: flex; flex-direction: column; gap: var(--space-xs);">
-                    ${trailStopsHTML}
-                </div>
-            </div>
-        `;
-    }
+    html += trailCards.join('');
 
     if (pois.length === 0) {
         html += '<div class="itinerary-empty">No places found matching your budget</div>';
@@ -1891,8 +1996,10 @@ function renderTravelCostsAndAIAdvice() {
     if (!costPanel || !costContent || !aiCard || !aiContent) return;
 
     const distance = state.route.actualDistance || calculateRouteDistance() || 0;
-    const budget = state.trip.budget || 25000;
-    const style = state.selectedStyle || 'adventure';
+    const budget = state.trip.budget || 25000; // may be Infinity ("no limit")
+    const hasBudgetLimit = Number.isFinite(budget);
+    costContent.classList.toggle('no-budget', !hasBudgetLimit); // hides budget meters when unlimited
+    const selectedStyles = getSelectedStyles();
 
     const formatINR = (val) => '₹' + Math.round(val).toLocaleString('en-IN');
 
@@ -2180,8 +2287,6 @@ function renderTravelCostsAndAIAdvice() {
 
     // Build specific tips based on City & Style, or fallback to Style
     let routeAdvice = "";
-    let spotlightTitle = "";
-    let spotlightAdvice = "";
     let savingAdvice = "";
 
     // 1. Route Advice
@@ -2198,19 +2303,15 @@ function renderTravelCostsAndAIAdvice() {
     } else if (city === "Udaipur") {
         routeAdvice = "The old city lanes surrounding Lake Pichola are extremely narrow. Avoid taking cars there; walking, auto-rickshaws, or two-wheelers are your best options.";
     } else {
-        // Generic fallback by Style
-        if (style === 'adventure') {
-            routeAdvice = "Adventure routes often feature rugged terrain. Ensure your vehicle has decent ground clearance, keep offline maps downloaded, and carry an emergency tire inflator.";
-        } else if (style === 'relaxed') {
-            routeAdvice = "Plan a relaxed pace with structured 20-minute rest breaks for every 2 hours of driving. Look for scenic bypasses instead of busy expressways.";
-        } else if (style === 'cultural') {
-            routeAdvice = "Look out for historic transit links, such as local passenger ferries or vintage toy trains, which offer an authentic cultural introduction to the region.";
-        } else { // foodie
-            routeAdvice = "Map your itinerary around iconic highway dhabas and historical street vendors. Avoid generic highway food courts to get the real local flavor.";
-        }
+        // Generic fallback by style (blend up to two selected styles)
+        routeAdvice = selectedStyles.slice(0, 2).map(st => STYLE_ROUTE_ADVICE[st]).filter(Boolean).join(' ');
     }
 
-    // 2. Spotlight Tips (City + Style match)
+    // 2. Spotlight Tips (City + Style match), one per selected travel style
+    const getSpotlight = (style) => {
+        if (EXTRA_STYLE_SPOTLIGHTS[style]) return EXTRA_STYLE_SPOTLIGHTS[style];
+        let spotlightTitle = "";
+        let spotlightAdvice = "";
     if (city === "Mumbai") {
         if (style === 'foodie') {
             spotlightTitle = "🍕 Foodie Spotlight: Coastal & Street Eats";
@@ -2311,9 +2412,22 @@ function renderTravelCostsAndAIAdvice() {
             spotlightAdvice = "Keep your itinerary simple. Focus on one major attraction in the morning, followed by a quiet afternoon at a park, lake, or wellness café.";
         }
     }
+        return { title: spotlightTitle, advice: spotlightAdvice };
+    };
+
+    const spotlightHTML = selectedStyles.map(styleKey => {
+        const spotlight = getSpotlight(styleKey);
+        return `
+        <div class="ai-block spotlight">
+            <div class="ai-block-title">${spotlight.title}</div>
+            <div class="ai-block-text">${spotlight.advice}</div>
+        </div>`;
+    }).join('');
 
     // 3. Saving Advice (based on budget limit)
-    if (budget < 12000) {
+    if (!hasBudgetLimit) {
+        savingAdvice = `With no budget limit, you're free to pick what suits you best: private cabs or direct flights for speed, heritage hotels for comfort, and curated experiences over crowded ones. It's still worth comparing prices and booking popular stays and tickets in advance.`;
+    } else if (budget < 12000) {
         savingAdvice = `With a budget of ${formatINR(budget)}, maximize savings by traveling via Train Sleeper class or public AC buses. Stay in highly-rated hostels, eat street food (hygienic options), and look for student or group discounts for monument tickets.`;
     } else if (budget >= 12000 && budget < 25000) {
         savingAdvice = `A budget of ${formatINR(budget)} is perfect for a balanced trip. Renting a shared car or booking 3AC trains will keep you comfortable. Consider booking boutique homestays or mid-range hotels online in advance to capture early-bird deals.`;
@@ -2327,10 +2441,7 @@ function renderTravelCostsAndAIAdvice() {
             <div class="ai-block-title">🧭 Local Route Insights</div>
             <div class="ai-block-text">${routeAdvice}</div>
         </div>
-        <div class="ai-block spotlight">
-            <div class="ai-block-title">${spotlightTitle}</div>
-            <div class="ai-block-text">${spotlightAdvice}</div>
-        </div>
+        ${spotlightHTML}
         <div class="ai-block saving">
             <div class="ai-block-title">💰 Smart Saving Tips</div>
             <div class="ai-block-text">${savingAdvice}</div>

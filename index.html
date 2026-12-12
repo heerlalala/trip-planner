@@ -101,26 +101,47 @@
             <div class="icon">🎭</div>
             <h3>Travel Style</h3>
           </div>
+          <p class="style-hint">Pick one or more</p>
           <div class="style-selectors">
             <label class="style-option active" data-style="adventure">
-              <input type="radio" name="travel-style" value="adventure" checked>
+              <input type="checkbox" name="travel-style" value="adventure" checked>
               <span class="style-icon">🧗</span>
               <span class="style-label">Adventure</span>
             </label>
             <label class="style-option" data-style="relaxed">
-              <input type="radio" name="travel-style" value="relaxed">
+              <input type="checkbox" name="travel-style" value="relaxed">
               <span class="style-icon">🏖️</span>
               <span class="style-label">Relaxed</span>
             </label>
             <label class="style-option" data-style="cultural">
-              <input type="radio" name="travel-style" value="cultural">
+              <input type="checkbox" name="travel-style" value="cultural">
               <span class="style-icon">🎨</span>
               <span class="style-label">Cultural</span>
             </label>
             <label class="style-option" data-style="foodie">
-              <input type="radio" name="travel-style" value="foodie">
+              <input type="checkbox" name="travel-style" value="foodie">
               <span class="style-icon">🍕</span>
               <span class="style-label">Foodie</span>
+            </label>
+            <label class="style-option" data-style="nature">
+              <input type="checkbox" name="travel-style" value="nature">
+              <span class="style-icon">🌲</span>
+              <span class="style-label">Nature</span>
+            </label>
+            <label class="style-option" data-style="nightlife">
+              <input type="checkbox" name="travel-style" value="nightlife">
+              <span class="style-icon">🌃</span>
+              <span class="style-label">Nightlife</span>
+            </label>
+            <label class="style-option" data-style="shopping">
+              <input type="checkbox" name="travel-style" value="shopping">
+              <span class="style-icon">🛍️</span>
+              <span class="style-label">Shopping</span>
+            </label>
+            <label class="style-option" data-style="luxury">
+              <input type="checkbox" name="travel-style" value="luxury">
+              <span class="style-icon">💎</span>
+              <span class="style-label">Luxury</span>
             </label>
           </div>
         </div>
@@ -151,20 +172,28 @@
             <div class="icon">💰</div>
             <h3>Budget Range</h3>
           </div>
-          <div class="budget-slider-container">
+          <div class="budget-input-container">
             <div class="budget-display">
-              <span class="budget-min-value">₹0</span>
-              <span class="budget-current">₹<span id="budget-value">25000</span></span>
-              <span class="budget-max-value">₹50000</span>
+              <span class="budget-min-value">Up to</span>
+              <span class="budget-current" id="budget-value">₹25,000</span>
             </div>
-            <input type="range" id="budget-slider" class="budget-slider" min="0" max="50000" step="1000" value="25000">
-            <div class="budget-labels-numeric">
-              <span>₹0</span>
-              <span>₹12.5K</span>
-              <span>₹25K</span>
-              <span>₹37.5K</span>
-              <span>₹50K</span>
+            <div class="budget-input-row">
+              <span class="budget-currency">₹</span>
+              <input type="number" id="budget-input" class="budget-input" min="1" step="1000" value="25000"
+                inputmode="numeric" placeholder="Enter any amount" aria-label="Maximum budget in rupees">
             </div>
+            <div class="budget-chips" id="budget-chips">
+              <button type="button" class="budget-chip" data-budget="10000">₹10K</button>
+              <button type="button" class="budget-chip active" data-budget="25000">₹25K</button>
+              <button type="button" class="budget-chip" data-budget="50000">₹50K</button>
+              <button type="button" class="budget-chip" data-budget="100000">₹1L</button>
+              <button type="button" class="budget-chip" data-budget="500000">₹5L</button>
+              <button type="button" class="budget-chip" data-budget="1000000">₹10L</button>
+            </div>
+            <label class="budget-unlimited">
+              <input type="checkbox" id="budget-unlimited">
+              <span>♾️ No budget limit</span>
+            </label>
           </div>
         </div>
 
