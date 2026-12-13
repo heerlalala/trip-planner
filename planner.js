@@ -304,7 +304,8 @@
     }
 
     async function overpassQuery(query) {
-        return fetchOverpass(query, OVERPASS_SERVERS, () => {});
+        // the planner's queries ask the server for up to 40s, so wait a little longer than that
+        return fetchOverpass(query, OVERPASS_SERVERS, () => {}, { timeoutMs: 45000 });
     }
 
     // ----------------------------------------------------------------------
@@ -688,6 +689,10 @@
     function annotateStatuses(day) {
         day.items.forEach((it) => {
             if (it.kind !== 'stop') return;
+            if (it.extraKind === 'event') {
+                it.status = { state: 'event', label: `Starts ${fmtClock(it.earliest)} · ${fmtDur(it.dwell)}` };
+                return;
+            }
             const shift = Math.floor(it.begin / 1440);
             it.status = openStatus(it.tags, (day.wd + shift) % 7, it.begin % 1440, false);
         });
@@ -715,6 +720,14 @@
         day.items.forEach((it) => {
             if (it.status && it.status.state === 'closed') {
                 day.warnings.push(`${it.name} may be closed around ${fmtClock(it.begin)}. Try Swap for another option.`);
+            }
+        });
+        day.items.forEach((it) => {
+            if (it.kind !== 'stop') return;
+            if (it.fixed && it.arrive > it.earliest + 10) {
+                day.warnings.push(`You’d reach ${it.name} at ${fmtClock(it.arrive)}, ${Math.round(it.arrive - it.earliest)} min after its ${fmtClock(it.earliest)} start. Remove or move an earlier stop.`);
+            } else if (!it.fixed && it.slot && !it.overnight && it.begin - it.slot.time > 45) {
+                day.warnings.push(`${it.label} (${it.name}) now starts at ${fmtClock(it.begin)}, later than the planned ${fmtClock(it.slot.time)}.`);
             }
         });
     }
@@ -755,24 +768,24 @@
     // "Craving something?" finder
     // ----------------------------------------------------------------------
     const CRAVINGS = {
-        icecream: { emoji: '🍦', label: 'Ice cream', filters: [
+        icecream: { emoji: '🍦', label: 'Ice cream', time: '17:00', dwell: 30, filters: [
             ['amenity', /^ice_cream$/], ['shop', /^ice_cream$/],
             ['cuisine', /(ice_cream|gelato|frozen_yoghurt|kulfi)/i],
             ['name', /(ice ?cream|gelato|kulfi|creamery|baskin|naturals|amul)/i]
         ] },
-        dessert: { emoji: '🍰', label: 'Desserts', filters: [
+        dessert: { emoji: '🍰', label: 'Desserts', time: '17:00', dwell: 30, filters: [
             ['shop', /^(confectionery|pastry|chocolate|bakery)$/],
             ['cuisine', /(dessert|cake|waffle|crepe|sweets|mithai|bakery)/i],
             ['name', /(sweets|mithai|dessert|bakery|cake|patisserie|halwai)/i]
         ] },
-        coffee: { emoji: '☕', label: 'Coffee', filters: [['amenity', /^cafe$/], ['cuisine', /coffee/i]] },
-        pizza: { emoji: '🍕', label: 'Pizza', filters: [['cuisine', /pizza/i], ['name', /pizza/i]] },
-        burger: { emoji: '🍔', label: 'Burgers', filters: [['cuisine', /burger/i], ['name', /burger/i]] },
-        streetfood: { emoji: '🌮', label: 'Street food', filters: [
+        coffee: { emoji: '☕', label: 'Coffee', time: '16:30', dwell: 30, filters: [['amenity', /^cafe$/], ['cuisine', /coffee/i]] },
+        pizza: { emoji: '🍕', label: 'Pizza', time: '13:30', dwell: 60, filters: [['cuisine', /pizza/i], ['name', /pizza/i]] },
+        burger: { emoji: '🍔', label: 'Burgers', time: '13:30', dwell: 60, filters: [['cuisine', /burger/i], ['name', /burger/i]] },
+        streetfood: { emoji: '🌮', label: 'Street food', time: '17:30', dwell: 45, filters: [
             ['cuisine', /(street_food|chaat|snack|vada_pav|pani_puri|roll)/i],
             ['name', /(chaat|vada ?pav|pani ?puri|street|rolls?)/i]
         ] },
-        biryani: { emoji: '🍛', label: 'Biryani', filters: [['cuisine', /biryani/i], ['name', /biryani/i]] }
+        biryani: { emoji: '🍛', label: 'Biryani', time: '13:30', dwell: 60, filters: [['cuisine', /biryani/i], ['name', /biryani/i]] }
     };
 
     const crav = { token: 0, layer: null, radius: 3000, spec: null, markers: [] };
@@ -866,12 +879,13 @@
             crav.markers[i] = marker;
             const st = liveStatus(p.tags);
             const dot = st.state === 'open' ? '🟢' : st.state === 'closed' ? '🔴' : '⚪';
-            return `<button class="craving-item" data-craving-index="${i}">
+            return `<div class="craving-row"><button class="craving-item" data-craving-index="${i}">
         <span class="craving-item-emoji">${spec.emoji}</span>
         <span class="craving-item-body">
           <span class="craving-item-name">${esc(p.name)}</span>
           <span class="craving-item-sub">${fmtDist(p.dist)} away · ${dot} ${esc(st.label)}</span>
-        </span></button>`;
+        </span></button>
+        <button type="button" class="craving-add" data-craving-add="${i}" title="Add to my plan" aria-label="Add ${esc(p.name)} to my plan">➕</button></div>`;
         });
         crav.places = places;
         out.innerHTML = rows.join('') + (crav.radius < 10000 && places.length < 5
@@ -889,7 +903,17 @@
             const c = CRAVINGS[chip.dataset.craving];
             document.querySelectorAll('.craving-chip').forEach((el) => el.classList.toggle('active', el === chip));
             crav.radius = 3000;
-            runCraving({ label: c.label, emoji: c.emoji, filters: c.filters });
+            runCraving({ label: c.label, emoji: c.emoji, filters: c.filters, time: c.time, dwell: c.dwell });
+            return;
+        }
+        const add = e.target.closest('[data-craving-add]');
+        if (add && crav.places) {
+            const p = crav.places[Number(add.dataset.cravingAdd)];
+            const sp = crav.spec || {};
+            openAddDialog({
+                kind: 'place', title: p.name, lat: p.lat, lon: p.lon, tags: p.tags, venueName: p.name,
+                time: sp.time || '13:00', dwell: sp.dwell || 60, emoji: sp.emoji && sp.emoji !== '🔎' ? sp.emoji : '📌'
+            });
             return;
         }
         const act = e.target.closest('[data-craving-action]');
@@ -964,6 +988,7 @@
     function openModal() {
         closeModal();
         draft = loadPrefs();
+        draft.startDate = tripStartISO;
         const overlay = document.createElement('div');
         overlay.className = 'plan-overlay';
         overlay.id = 'plan-overlay';
@@ -983,7 +1008,11 @@
         overlay.addEventListener('click', onModalClick);
         overlay.addEventListener('change', (e) => {
             if (e.target.id === 'plan-start-time' && e.target.value) draft.startTime = e.target.value;
-            if (e.target.id === 'plan-start-date' && e.target.value) draft.startDate = e.target.value;
+            if (e.target.id === 'plan-start-date' && e.target.value) {
+                draft.startDate = e.target.value;
+                tripStartISO = e.target.value;
+                refreshEventsCard();
+            }
         });
         document.addEventListener('keydown', onModalKey);
         const first = overlay.querySelector('.plan-chip');
@@ -1019,7 +1048,7 @@
             const t = $('plan-start-time');
             const d = $('plan-start-date');
             if (t && t.value) draft.startTime = t.value;
-            if (d && d.value) draft.startDate = d.value;
+            if (d && d.value) { draft.startDate = d.value; tripStartISO = d.value; }
             if (!Object.values(draft.cover).some(Boolean)) {
                 $('plan-modal-error').textContent = 'Pick at least one thing to cover.';
                 return;
@@ -1055,6 +1084,10 @@
     // ----------------------------------------------------------------------
     // Building and showing the plan
     // ----------------------------------------------------------------------
+    let tripStartISO = todayISO();
+    let extras = [];
+    let extraSeq = 0;
+    let extrasSig = '';
     let plan = null;
     let planToken = 0;
     let planning = false;
@@ -1112,6 +1145,9 @@
 
             setPlanProgress('Choosing the best open places for each time of day…', 2);
             const assembled = assignPlan(ctx, slotsByDay, cands);
+            if (extrasSig && extrasSig !== anchorsSig()) extras = []; // route changed: old additions no longer apply
+            extras.forEach((ex) => insertExtra(assembled.days[Math.min(ex.dayIndex, assembled.days.length - 1)], ex));
+            renderExtras();
 
             setPlanProgress('Calculating real drive times between stops…', 3);
             for (const day of assembled.days) {
@@ -1156,9 +1192,9 @@
         <div class="plan-pin" style="background:${color}">${it.emoji}</div>
         <div class="plan-body"><div class="plan-title">${esc(it.label)}: ${esc(it.name)}</div></div></div>`;
         }
-        const sub = [it.label, cuisineLabel(it.tags)].filter(Boolean).join(' · ');
+        const sub = [it.label, cuisineLabel(it.tags), it.venue].filter(Boolean).join(' · ');
         const st = it.status || { state: 'unknown', label: '' };
-        const dot = st.state === 'open' ? '🟢' : st.state === 'closed' ? '🔴' : '⚪';
+        const dot = st.state === 'open' ? '🟢' : st.state === 'closed' ? '🔴' : st.state === 'event' ? '🎫' : '⚪';
         return `<div class="plan-item">
       <div class="plan-time">${fmtClock(it.begin)}</div>
       <div class="plan-pin" style="background:${color}">${pinLabel}</div>
@@ -1205,6 +1241,7 @@
           <div class="plan-meta">${group ? group[1] + ' ' + esc(group[2]) : ''} · ${esc(prefs.pace)} pace · from ${fmtClock(timeToMin(prefs.startTime))} · 🚗 ${fmtDur(totalMin)} · ${fmtKm(totalKm)}</div>
         </div>
         <div class="plan-header-actions">
+          <button type="button" data-plan-action="add">➕ Add</button>
           <button type="button" data-plan-action="edit">✏️ Edit</button>
           <button type="button" data-plan-action="copy">📋 Copy</button>
         </div>
@@ -1293,6 +1330,11 @@
     }
 
     async function removeItem(d, i) {
+        const gone = plan.days[d].items[i];
+        if (gone && gone.extraUid) {
+            extras = extras.filter((x) => x.uid !== gone.extraUid);
+            renderExtras();
+        }
         plan.days[d].items.splice(i, 1);
         await refreshAndRender(d);
     }
@@ -1334,6 +1376,7 @@
         const d = Number(btn.dataset.day);
         const i = Number(btn.dataset.idx);
         if (act === 'edit') return openModal();
+        if (act === 'add') return openAddDialog({ kind: 'event', title: '' });
         if (act === 'retry') return startPlanning(loadPrefs());
         if (!plan) return;
         if (act === 'tab') { focusDay(d); renderPlan(); }
@@ -1344,6 +1387,475 @@
             const it = plan.days[d].items[i];
             state.map.flyTo([it.lat, it.lon], 16, { duration: 0.8 });
             if (it.marker && it.marker.openPopup) it.marker.openPopup();
+        }
+    }
+
+    // ----------------------------------------------------------------------
+    // Events, your own stops and specific places
+    // ----------------------------------------------------------------------
+    const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+    function isoOf(d) {
+        return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    }
+
+    function dayDate(i, iso) {
+        const d = new Date(`${iso || tripStartISO}T12:00:00`);
+        d.setDate(d.getDate() + i);
+        return d;
+    }
+
+    function fmtDate(d) {
+        return `${DAY_LONG[(d.getDay() + 6) % 7]} ${d.getDate()} ${MONTHS[d.getMonth()]}`;
+    }
+
+    function tripDayCount() {
+        return plan ? plan.days.length : Math.min(Math.max(1, state.trip.days || 1), MAX_PLAN_DAYS);
+    }
+
+    function tripRangeText() {
+        const n = tripDayCount();
+        const a = dayDate(0);
+        const b = dayDate(n - 1);
+        const sa = `${a.getDate()} ${MONTHS[a.getMonth()]}`;
+        const sb = `${b.getDate()} ${MONTHS[b.getMonth()]} ${b.getFullYear()}`;
+        return n === 1 ? `${sa} ${a.getFullYear()}` : `${sa} – ${sb}`;
+    }
+
+    function destInfo() {
+        const a = getAnchors();
+        if (!a.length) return null;
+        const d = a[a.length - 1];
+        return { lat: d.lat, lon: d.lon, name: String(d.name || '').split(',')[0].trim() || 'your destination' };
+    }
+
+    function anchorsSig() {
+        return getAnchors().map((a) => `${a.lat.toFixed(3)},${a.lon.toFixed(3)}`).join('|');
+    }
+
+    let evList = [];
+    let venueList = [];
+    let placeList = [];
+    let evCache = new Map();
+
+    function setBlock(id, html) {
+        const el = $(id);
+        if (el) el.innerHTML = html;
+    }
+
+    function renderEventLinks() {
+        const box = $('events-links');
+        const intro = $('events-intro');
+        if (!box || !intro) return;
+        const dest = destInfo();
+        if (!dest) {
+            box.innerHTML = '';
+            intro.textContent = 'Choose a destination and we’ll help you find concerts, exhibitions and festivals on your dates.';
+            return;
+        }
+        const range = tripRangeText();
+        intro.innerHTML = `Heading to <strong>${esc(dest.name)}</strong> on <strong>${esc(range)}</strong>? See what’s on:`;
+        const url = (what) => `https://www.google.com/search?q=${encodeURIComponent(`${what} in ${dest.name} ${range}`)}`;
+        const links = [
+            ['🎵', 'Concerts', 'concerts'], ['🎨', 'Art & exhibitions', 'art exhibitions biennale'],
+            ['🎪', 'Festivals & fairs', 'festivals fairs'], ['🎭', 'Theatre & comedy', 'theatre comedy shows'],
+            ['🍴', 'Food festivals', 'food festival'], ['🎟️', 'BookMyShow', 'BookMyShow events'], ['⚽', 'Sports', 'sports matches']
+        ];
+        box.innerHTML = links.map(([e, l, w]) =>
+            `<a class="events-link" href="${esc(url(w))}" target="_blank" rel="noopener noreferrer">${e} ${esc(l)}</a>`).join('');
+    }
+
+    function renderExtras() {
+        const wrap = $('events-extras-wrap');
+        const box = $('events-extras');
+        if (!box || !wrap) return;
+        wrap.style.display = extras.length ? '' : 'none';
+        const iso = plan ? plan.prefs.startDate : tripStartISO;
+        box.innerHTML = extras.map((ex) => `<div class="ev-row"><div class="ev-main">
+        <div class="ev-name">${ex.emoji} ${esc(ex.title)}</div>
+        <div class="ev-sub">Day ${ex.dayIndex + 1} · ${esc(fmtDate(dayDate(ex.dayIndex, iso)))} · ${fmtClock(ex.startMin)} · ${fmtDur(ex.dwell)}</div></div>
+        <button type="button" class="craving-link" data-extra-remove="${ex.uid}">Remove</button></div>`).join('');
+    }
+
+    function refreshEventsCard() {
+        const start = $('events-start');
+        if (start && start.value !== tripStartISO) start.value = tripStartISO;
+        renderEventLinks();
+        renderExtras();
+    }
+
+    // ---- festivals & fairs (community data from Wikidata; best effort) ----
+    async function fetchWikidataEvents(dest, startISO, endISO) {
+        const key = `${dest.lat.toFixed(2)},${dest.lon.toFixed(2)},${startISO},${endISO}`;
+        if (evCache.has(key)) return evCache.get(key);
+        const query = `SELECT DISTINCT ?e ?eLabel ?start ?end ?placeLabel ?coord ?site WHERE {
+  SERVICE wikibase:around {
+    ?place wdt:P625 ?coord .
+    bd:serviceParam wikibase:center "Point(${dest.lon} ${dest.lat})"^^geo:wktLiteral .
+    bd:serviceParam wikibase:radius "40" .
+  }
+  ?e wdt:P276 ?place .
+  ?e wdt:P580 ?start .
+  OPTIONAL { ?e wdt:P582 ?end . }
+  FILTER(?start <= "${endISO}T23:59:59Z"^^xsd:dateTime)
+  FILTER(COALESCE(?end, ?start) >= "${startISO}T00:00:00Z"^^xsd:dateTime)
+  OPTIONAL { ?e wdt:P856 ?site . }
+  SERVICE wikibase:label { bd:serviceParam wikibase:language "en". }
+} LIMIT 40`;
+        const ctrl = new AbortController();
+        const timer = setTimeout(() => ctrl.abort(), 20000);
+        try {
+            const res = await fetch(`https://query.wikidata.org/sparql?format=json&query=${encodeURIComponent(query)}`, {
+                signal: ctrl.signal, headers: { Accept: 'application/sparql-results+json' }
+            });
+            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+            const data = await res.json();
+            const seen = new Set();
+            const list = [];
+            ((data.results && data.results.bindings) || []).forEach((b) => {
+                const id = b.e && b.e.value ? b.e.value.split('/').pop() : '';
+                const name = b.eLabel && b.eLabel.value;
+                if (!id || !name || /^Q\d+$/.test(name) || seen.has(id)) return;
+                seen.add(id);
+                const pt = b.coord && /Point\(([-\d.]+) ([-\d.]+)\)/.exec(b.coord.value);
+                const startISO2 = b.start.value.slice(0, 10);
+                list.push({
+                    id, name, startISO: startISO2,
+                    endISO: (b.end && b.end.value ? b.end.value : b.start.value).slice(0, 10),
+                    place: b.placeLabel && !/^Q\d+$/.test(b.placeLabel.value) ? b.placeLabel.value : '',
+                    lat: pt ? Number(pt[2]) : null, lon: pt ? Number(pt[1]) : null,
+                    site: b.site ? safeUrl(b.site.value) : ''
+                });
+            });
+            list.sort((a, b) => a.startISO.localeCompare(b.startISO));
+            evCache.set(key, list);
+            return list;
+        } finally {
+            clearTimeout(timer);
+        }
+    }
+
+    function fmtDateRange(a, b) {
+        const da = new Date(`${a}T12:00:00`);
+        const db = new Date(`${b}T12:00:00`);
+        const sa = `${da.getDate()} ${MONTHS[da.getMonth()]}`;
+        return a === b ? sa : `${sa} – ${db.getDate()} ${MONTHS[db.getMonth()]}`;
+    }
+
+    async function findFestivals() {
+        const dest = destInfo();
+        if (!dest) { setBlock('events-results', '<div class="craving-msg">Choose a destination first.</div>'); return; }
+        const n = tripDayCount();
+        setBlock('events-results', '<div class="craving-msg"><span class="spinner"></span> Checking community event data…</div>');
+        try {
+            evList = await fetchWikidataEvents(dest, tripStartISO, isoOf(dayDate(n - 1)));
+        } catch (e) {
+            setBlock('events-results', '<div class="craving-msg">Couldn’t reach the event data just now. Use the search links above instead.</div>');
+            return;
+        }
+        if (!evList.length) {
+            setBlock('events-results', `<div class="craving-msg">No major festivals or fairs are listed for these dates. That doesn’t mean nothing is on: community data covers mostly big recurring events, so try the search links above.</div>`);
+            return;
+        }
+        setBlock('events-results', evList.map((ev, i) => `<div class="ev-row"><div class="ev-main">
+        <div class="ev-name">🎪 ${esc(ev.name)}</div>
+        <div class="ev-sub">${esc(fmtDateRange(ev.startISO, ev.endISO))}${ev.place ? ' · ' + esc(ev.place) : ''}</div></div>
+        <div class="ev-actions"><a href="${esc(ev.site || 'https://www.wikidata.org/wiki/' + ev.id)}" target="_blank" rel="noopener noreferrer" title="More info">ℹ️</a>
+        <button type="button" data-ev-add="${i}">➕ Add</button></div></div>`).join('') +
+            '<div class="ev-foot">Source: Wikidata (community-edited, may be incomplete). Check dates and tickets before you go.</div>');
+    }
+
+    // ---- venues: theatres, concert halls, galleries, stadiums (OpenStreetMap) ----
+    const VENUE_FILTERS = [
+        ['amenity', /^(theatre|arts_centre|events_venue|concert_hall)$/],
+        ['tourism', /^(gallery|museum)$/],
+        ['leisure', /^stadium$/]
+    ];
+
+    function venueType(tags) {
+        if (tags.amenity === 'theatre') return '🎭 Theatre';
+        if (tags.amenity === 'arts_centre') return '🎨 Arts centre';
+        if (tags.amenity === 'events_venue' || tags.amenity === 'concert_hall') return '🎵 Venue';
+        if (tags.tourism === 'gallery') return '🖼️ Gallery';
+        if (tags.tourism === 'museum') return '🏛️ Museum';
+        if (tags.leisure === 'stadium') return '🏟️ Stadium';
+        return '📍 Venue';
+    }
+
+    async function findVenues() {
+        const dest = destInfo();
+        if (!dest) { setBlock('venues-results', '<div class="craving-msg">Choose a destination first.</div>'); return; }
+        setBlock('venues-results', '<div class="craving-msg"><span class="spinner"></span> Finding venues…</div>');
+        try {
+            const data = await overpassQuery(buildAroundQuery([{
+                lat: dest.lat, lon: dest.lon, radius: 15000, filters: VENUE_FILTERS, limit: 80
+            }]));
+            venueList = normalizeElements(data)
+                .map((p) => Object.assign(p, { dist: haversineDistance(dest.lat, dest.lon, p.lat, p.lon) }))
+                .sort((a, b) => a.dist - b.dist)
+                .slice(0, 12);
+        } catch (e) {
+            setBlock('venues-results', '<div class="craving-msg">The map servers are busy right now. Please try again in a moment.</div>');
+            return;
+        }
+        if (!venueList.length) {
+            setBlock('venues-results', '<div class="craving-msg">No venues found nearby in the map data.</div>');
+            return;
+        }
+        const range = tripRangeText();
+        setBlock('venues-results', venueList.map((v, i) => `<div class="ev-row"><div class="ev-main">
+        <div class="ev-name">${esc(v.name)}</div>
+        <div class="ev-sub">${esc(venueType(v.tags))} · ${fmtDist(v.dist)} from centre</div></div>
+        <div class="ev-actions"><a href="https://www.google.com/search?q=${encodeURIComponent(`${v.name} ${dest.name} events ${range}`)}" target="_blank" rel="noopener noreferrer" title="See what’s on">🔎 What’s on</a>
+        <button type="button" data-venue-add="${i}">➕ Visit</button></div></div>`).join(''));
+    }
+
+    // ---- search for any specific restaurant / place by name (OpenStreetMap Nominatim) ----
+    async function searchPlaceByName(term, dest) {
+        const t = String(term || '').trim().slice(0, 60);
+        if (t.length < 2) return [];
+        const d = 0.5;
+        const viewbox = `${dest.lon - d},${dest.lat + d},${dest.lon + d},${dest.lat - d}`;
+        const res = await fetch(`${CONFIG.search.nominatimUrl}?format=jsonv2&q=${encodeURIComponent(t)}&limit=6&extratags=1&viewbox=${viewbox}&bounded=0`);
+        const data = await res.json();
+        if (!Array.isArray(data)) return [];
+        return data.map((it) => ({
+            id: `n/${it.osm_type}${it.osm_id}`,
+            name: it.name || String(it.display_name || '').split(',')[0],
+            addr: String(it.display_name || ''),
+            lat: Number(it.lat), lon: Number(it.lon),
+            tags: Object.assign({}, it.extratags || {})
+        })).filter((p) => p.name && Number.isFinite(p.lat) && Number.isFinite(p.lon));
+    }
+
+    function placeRows(list, attr) {
+        return list.map((p, i) => `<div class="ev-row"><div class="ev-main">
+        <div class="ev-name">${esc(p.name)}</div>
+        <div class="ev-sub">${esc(p.addr.split(',').slice(1, 4).join(',').trim())}</div></div>
+        <div class="ev-actions"><button type="button" ${attr}="${i}">➕ ${attr === 'data-venue-pick' ? 'Use' : 'Add'}</button></div></div>`).join('');
+    }
+
+    async function runPlaceSearch() {
+        const dest = destInfo();
+        const term = ($('place-search-input') || {}).value;
+        if (!dest) { setBlock('place-results', '<div class="craving-msg">Choose a destination first.</div>'); return; }
+        if (!term || term.trim().length < 2) { setBlock('place-results', '<div class="craving-msg">Type at least 2 letters, e.g. “Karim’s” or “Humayun’s Tomb”.</div>'); return; }
+        setBlock('place-results', '<div class="craving-msg"><span class="spinner"></span> Searching…</div>');
+        try {
+            placeList = await searchPlaceByName(term, dest);
+        } catch (e) {
+            setBlock('place-results', '<div class="craving-msg">Search is busy right now. Please try again.</div>');
+            return;
+        }
+        setBlock('place-results', placeList.length
+            ? placeRows(placeList, 'data-place-add')
+            : '<div class="craving-msg">Nothing found. Try the full name, or add it as an event with a venue.</div>');
+    }
+
+    // ---- the "add to my plan" dialog ----
+    let addSpec = null;
+    let addVenueList = [];
+
+    function closeAddDialog() {
+        const o = $('add-overlay');
+        if (o) o.remove();
+        document.removeEventListener('keydown', onAddKey);
+    }
+
+    function onAddKey(e) {
+        if (e.key === 'Escape') closeAddDialog();
+    }
+
+    function dayIndexFor(spec, iso, n) {
+        if (Number.isInteger(spec.dayIndex)) return clamp(spec.dayIndex, 0, n - 1);
+        if (spec.rangeStart) {
+            for (let i = 0; i < n; i++) {
+                const key = isoOf(dayDate(i, iso));
+                if (key >= spec.rangeStart && key <= (spec.rangeEnd || spec.rangeStart)) return i;
+            }
+        }
+        return plan ? clamp(plan.active, 0, n - 1) : 0;
+    }
+
+    function addLocationHTML() {
+        if (addSpec.lat == null) return '📍 No location yet. Search the venue below so we can work out travel time.';
+        return `📍 ${esc(addSpec.venueName || 'Location set')}${addSpec.approx ? ' <em>(approximate, search to set the exact venue)</em>' : ''}`;
+    }
+
+    function openAddDialog(spec) {
+        if (!destInfo()) { alert('Please select a destination first'); return; }
+        closeAddDialog();
+        const isEvent = spec.kind !== 'place';
+        addSpec = Object.assign({
+            kind: isEvent ? 'event' : 'place', title: '', time: isEvent ? '19:00' : '13:00',
+            dwell: isEvent ? 120 : 60, emoji: isEvent ? '🎫' : '📌', tags: {}, approx: false
+        }, spec);
+        const iso = plan ? plan.prefs.startDate : tripStartISO;
+        const n = tripDayCount();
+        const day = dayIndexFor(addSpec, iso, n);
+        const dwellOpts = [30, 45, 60, 90, 120, 180, 240, 300];
+        const overlay = document.createElement('div');
+        overlay.className = 'plan-overlay';
+        overlay.id = 'add-overlay';
+        overlay.innerHTML = `
+      <div class="plan-modal" role="dialog" aria-modal="true" aria-labelledby="add-title-h">
+        <button type="button" class="plan-modal-close" data-add="close" aria-label="Close">✕</button>
+        <h2 id="add-title-h">Add to your plan</h2>
+        <p class="plan-modal-sub">Pick the day and time. We’ll fit travel and meals around it.</p>
+        <div class="plan-row">
+          <label>Type<select id="add-kind"><option value="event"${isEvent ? ' selected' : ''}>🎫 Event (concert, show…)</option>
+            <option value="place"${isEvent ? '' : ' selected'}>📌 Restaurant or place</option></select></label>
+        </div>
+        <div class="plan-row"><label style="flex-basis:100%">What
+          <input type="text" id="add-title" maxlength="80" value="${esc(addSpec.title)}" placeholder="e.g. Jazz night, India Art Fair, Karim’s"></label></div>
+        <div class="plan-row">
+          <label>Day<select id="add-day">${Array.from({ length: n }, (_, i) =>
+              `<option value="${i}"${i === day ? ' selected' : ''}>Day ${i + 1} · ${esc(fmtDate(dayDate(i, iso)))}</option>`).join('')}</select></label>
+          <label>Starts at<input type="time" id="add-time" value="${esc(addSpec.time)}"></label>
+          <label>How long<select id="add-dwell">${dwellOpts.map((m) =>
+              `<option value="${m}"${m === addSpec.dwell ? ' selected' : ''}>${fmtDur(m)}</option>`).join('')}</select></label>
+        </div>
+        <div class="add-loc"><div id="add-loc-text" class="plan-hint">${addLocationHTML()}</div>
+          <div class="craving-search"><input type="text" id="add-venue-input" maxlength="60" placeholder="Search venue or address" aria-label="Search venue or address">
+            <button type="button" class="craving-go" data-add="venue-go">Search</button></div>
+          <div id="add-venue-results" class="events-results"></div></div>
+        <div class="plan-error" id="add-error" role="alert"></div>
+        <div class="plan-modal-actions"><button type="button" class="btn btn-gradient" data-add="go"><span>➕</span> Add to my plan</button></div>
+      </div>`;
+        document.body.appendChild(overlay);
+        overlay.addEventListener('click', onAddClick);
+        document.addEventListener('keydown', onAddKey);
+        const t = $('add-title');
+        if (t) t.focus();
+    }
+
+    async function onAddClick(e) {
+        if (e.target.id === 'add-overlay') return closeAddDialog();
+        const pick = e.target.closest('[data-venue-pick]');
+        if (pick) {
+            const v = addVenueList[Number(pick.dataset.venuePick)];
+            Object.assign(addSpec, { lat: v.lat, lon: v.lon, venueName: v.name, approx: false });
+            if (v.tags && Object.keys(v.tags).length) addSpec.tags = v.tags;
+            setBlock('add-loc-text', addLocationHTML());
+            setBlock('add-venue-results', '');
+            return;
+        }
+        const b = e.target.closest('[data-add]');
+        if (!b) return;
+        const act = b.dataset.add;
+        if (act === 'close') return closeAddDialog();
+        if (act === 'venue-go') {
+            const dest = destInfo();
+            const term = $('add-venue-input').value;
+            setBlock('add-venue-results', '<div class="craving-msg"><span class="spinner"></span> Searching…</div>');
+            try {
+                addVenueList = await searchPlaceByName(term, dest);
+            } catch (err) {
+                setBlock('add-venue-results', '<div class="craving-msg">Search is busy right now. Please try again.</div>');
+                return;
+            }
+            setBlock('add-venue-results', addVenueList.length
+                ? placeRows(addVenueList, 'data-venue-pick')
+                : '<div class="craving-msg">Nothing found. Try a different spelling or the area name.</div>');
+            return;
+        }
+        if (act === 'go') {
+            const title = $('add-title').value.trim().slice(0, 80);
+            const time = $('add-time').value;
+            const err = $('add-error');
+            if (!title) { err.textContent = 'Give it a name first.'; return; }
+            if (!time) { err.textContent = 'Choose a start time.'; return; }
+            if (addSpec.lat == null) { err.textContent = 'Search and pick the venue so we can work out travel time.'; return; }
+            const kind = $('add-kind').value;
+            const ex = {
+                uid: ++extraSeq, kind, title, lat: addSpec.lat, lon: addSpec.lon, tags: addSpec.tags || {},
+                venue: addSpec.venueName && addSpec.venueName !== title ? addSpec.venueName : '',
+                dayIndex: Number($('add-day').value), startMin: timeToMin(time), dwell: Number($('add-dwell').value),
+                emoji: kind === 'event' ? '🎫' : (addSpec.emoji && addSpec.emoji !== '🎫' ? addSpec.emoji : '📌'),
+                approx: !!addSpec.approx
+            };
+            closeAddDialog();
+            await addExtra(ex);
+        }
+    }
+
+    function insertExtra(day, ex) {
+        const item = {
+            kind: 'stop', slotKey: 'extra', label: ex.kind === 'event' ? 'Event' : 'Your pick', emoji: ex.emoji,
+            id: `x:${ex.uid}`, name: ex.title, venue: ex.venue, lat: ex.lat, lon: ex.lon, tags: ex.tags || {},
+            dwell: ex.dwell, earliest: ex.startMin, fixed: true, extraUid: ex.uid, extraKind: ex.kind,
+            alts: [], overnight: false
+        };
+        let pos = day.items.length;
+        for (let i = 1; i < day.items.length; i++) {
+            const it = day.items[i];
+            if (it.kind === 'end' || it.overnight) { pos = i; break; }
+            const t = it.fixed ? it.earliest : (it.slot ? it.slot.time : it.begin);
+            if (t > ex.startMin) { pos = i; break; }
+        }
+        day.items.splice(pos, 0, item);
+    }
+
+    async function addExtra(ex) {
+        const sig = anchorsSig();
+        if (extrasSig && extrasSig !== sig) extras = [];
+        extrasSig = sig;
+        extras.push(ex);
+        renderExtras();
+        if (plan && plan.days.length) {
+            const di = Math.min(ex.dayIndex, plan.days.length - 1);
+            ex.dayIndex = di;
+            insertExtra(plan.days[di], ex);
+            plan.active = di;
+            renderExtras();
+            await refreshAndRender(di);
+            const box = planBox();
+            if (box && box.scrollIntoView) box.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        } else {
+            setBlock('events-status', 'Saved. It will be added when you plan your trip (click Explore Places).');
+        }
+    }
+
+    async function removeExtraByUid(uid) {
+        extras = extras.filter((x) => x.uid !== uid);
+        renderExtras();
+        if (!plan) return;
+        for (let d = 0; d < plan.days.length; d++) {
+            const i = plan.days[d].items.findIndex((x) => x.extraUid === uid);
+            if (i >= 0) {
+                plan.days[d].items.splice(i, 1);
+                await refreshAndRender(d);
+                return;
+            }
+        }
+    }
+
+    function onEventsClick(e) {
+        const btn = e.target.closest('button');
+        if (!btn) return;
+        const ds = btn.dataset;
+        if (ds.evAdd != null) {
+            const ev = evList[Number(ds.evAdd)];
+            openAddDialog({
+                kind: 'event', title: ev.name, lat: ev.lat, lon: ev.lon, venueName: ev.place, approx: ev.lat != null,
+                rangeStart: ev.startISO, rangeEnd: ev.endISO, time: '18:00', dwell: 120
+            });
+        } else if (ds.venueAdd != null) {
+            const v = venueList[Number(ds.venueAdd)];
+            openAddDialog({ kind: 'place', title: v.name, lat: v.lat, lon: v.lon, tags: v.tags, venueName: v.name, time: '11:00', dwell: 90, emoji: venueType(v.tags).split(' ')[0] });
+        } else if (ds.placeAdd != null) {
+            const p = placeList[Number(ds.placeAdd)];
+            openAddDialog({ kind: 'place', title: p.name, lat: p.lat, lon: p.lon, tags: p.tags, venueName: p.name, time: '13:00', dwell: 60 });
+        } else if (ds.extraRemove != null) {
+            removeExtraByUid(Number(ds.extraRemove));
+        } else if (btn.id === 'events-find') {
+            findFestivals();
+        } else if (btn.id === 'venues-find') {
+            findVenues();
+        } else if (btn.id === 'place-search-go') {
+            runPlaceSearch();
+        } else if (btn.id === 'events-add-own') {
+            openAddDialog({ kind: 'event', title: '' });
         }
     }
 
@@ -1363,6 +1875,23 @@
         }
         const box = planBox();
         if (box) box.addEventListener('click', onPlanClick);
+
+        const card = $('events-card');
+        if (card) {
+            card.addEventListener('click', onEventsClick);
+            // keep the search links in step with the chosen destination and dates
+            ['mouseenter', 'focusin', 'touchstart'].forEach((ev) => card.addEventListener(ev, refreshEventsCard, { passive: true }));
+            const start = $('events-start');
+            if (start) {
+                start.addEventListener('change', () => {
+                    if (start.value) tripStartISO = start.value;
+                    refreshEventsCard();
+                });
+            }
+            const input = $('place-search-input');
+            if (input) input.addEventListener('keydown', (e) => { if (e.key === 'Enter') runPlaceSearch(); });
+            refreshEventsCard();
+        }
     }
 
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
@@ -1374,6 +1903,8 @@
         matchesCategory, buildSlotTemplate, buildAroundQuery, normalizeElements,
         buildContext, planSlots, assignPlan, refreshDay, computeTimeline, pointAt, buildPath,
         runPlan, startPlanning, swapItem, removeItem, planAsText, filtersForTerm, fmtClock, fmtDur,
-        getPlan: () => plan, setDraft: (d) => { draft = d; }
+        getPlan: () => plan, setDraft: (d) => { draft = d; },
+        addExtra, openAddDialog, insertExtra, fetchWikidataEvents, searchPlaceByName, getExtras: () => extras,
+        setTripStart: (iso) => { tripStartISO = iso; refreshEventsCard(); }, refreshEventsCard
     };
 })();

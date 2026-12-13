@@ -291,6 +291,45 @@
           <div class="craving-results" id="craving-results" aria-live="polite"></div>
         </div>
 
+        <!-- Events & your own stops -->
+        <div class="glass-card events-card" id="events-card">
+          <div class="glass-card-header">
+            <div class="icon">🎫</div>
+            <h3>Events &amp; your own stops</h3>
+          </div>
+          <p class="events-intro" id="events-intro">Choose a destination and we’ll help you find concerts, exhibitions and festivals on your dates.</p>
+          <label class="events-dates">Trip starts <input type="date" id="events-start"></label>
+          <div class="events-links" id="events-links"></div>
+
+          <div class="events-block">
+            <div class="events-block-title">Festivals &amp; fairs on your dates</div>
+            <button type="button" class="craving-go events-btn" id="events-find">🔎 Look for festivals &amp; fairs</button>
+            <div class="events-results" id="events-results" aria-live="polite"></div>
+          </div>
+
+          <div class="events-block">
+            <div class="events-block-title">Concert halls, theatres &amp; galleries</div>
+            <button type="button" class="craving-go events-btn" id="venues-find">🎭 Show venues near the centre</button>
+            <div class="events-results" id="venues-results" aria-live="polite"></div>
+          </div>
+
+          <div class="events-block">
+            <div class="events-block-title">Add a specific restaurant or place</div>
+            <div class="craving-search">
+              <input type="text" id="place-search-input" maxlength="60" placeholder="e.g. Karim’s, Humayun’s Tomb" aria-label="Search for a restaurant or place by name">
+              <button type="button" id="place-search-go" class="craving-go">Search</button>
+            </div>
+            <div class="events-results" id="place-results" aria-live="polite"></div>
+            <button type="button" class="craving-link" id="events-add-own">➕ Add an event I found (concert, exhibition…)</button>
+          </div>
+
+          <div class="events-block" id="events-extras-wrap" style="display:none">
+            <div class="events-block-title">Your additions</div>
+            <div class="events-results" id="events-extras"></div>
+          </div>
+          <div class="events-status" id="events-status" aria-live="polite"></div>
+        </div>
+
         <!-- Itinerary Panel -->
         <div class="glass-card itinerary-panel" id="itinerary-panel" style="display: none;">
           <div class="glass-card-header">
