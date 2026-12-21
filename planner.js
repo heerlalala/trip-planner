@@ -1553,15 +1553,38 @@
     }
 
     function tripRangeText() {
-        const n = tripDayCount();
-        const a = dayDate(0);
-        const b = dayDate(n - 1);
+        const ctx = eventsContext();
+        const n = ctx ? ctx.days : tripDayCount();
+        const a = dayDate(0, ctx ? ctx.startISO : undefined);
+        const b = dayDate(n - 1, ctx ? ctx.startISO : undefined);
         const sa = `${a.getDate()} ${MONTHS[a.getMonth()]}`;
         const sb = `${b.getDate()} ${MONTHS[b.getMonth()]} ${b.getFullYear()}`;
         return n === 1 ? `${sa} ${a.getFullYear()}` : `${sa} – ${sb}`;
     }
 
+    function eventsContext() {
+        const meet = window.VoyageMeet && window.VoyageMeet.context
+            ? window.VoyageMeet.context() : null;
+        if (meet) {
+            return {
+                lat: meet.lat, lon: meet.lon, name: meet.name,
+                startISO: meet.startISO || tripStartISO,
+                days: Math.max(1, Math.min(30, meet.days || tripDayCount())),
+                meetup: true
+            };
+        }
+        const dest = destInfoRaw();
+        return dest ? { ...dest, startISO: tripStartISO, days: tripDayCount(), meetup: false } : null;
+    }
+
     function destInfo() {
+        const meet = window.VoyageMeet && window.VoyageMeet.context
+            ? window.VoyageMeet.context() : null;
+        if (meet) return { lat: meet.lat, lon: meet.lon, name: meet.name };
+        return destInfoRaw();
+    }
+
+    function destInfoRaw() {
         const a = getAnchors();
         // A lone origin stop is not a destination yet; destination-only
         // trips carry currentDestination, routed trips have 2+ anchors.
@@ -1609,10 +1632,13 @@
     let eventsRefreshTimer = null;
     let venuesSeq = 0;
     let festivalsSeq = 0;
+    let listingList = [];
+    let listingsLoaded = false;
+    let listingsSeq = 0;
     function eventsDestKey() {
-        const dest = destInfo();
-        if (!dest) return '';
-        return `${dest.lat.toFixed(2)},${dest.lon.toFixed(2)}|${tripStartISO}|${tripDayCount()}`;
+        const ctx = eventsContext();
+        if (!ctx) return '';
+        return `${ctx.lat.toFixed(2)},${ctx.lon.toFixed(2)}|${ctx.startISO}|${ctx.days}|${eventCat}`;
     }
     // Destination/dates changed: never leave the previous city's venues or
     // festivals on screen. Invalidate immediately, then (debounced, cached)
@@ -1622,25 +1648,28 @@
         if (key === eventsKey) return;
         const hadKey = eventsKey;
         eventsKey = key;
-        if (!hadKey && !venuesLoaded && !festivalsLoaded) return;
-        venuesSeq++; festivalsSeq++;
-        evList = []; venueList = []; placeList = [];
+        if (!hadKey && !venuesLoaded && !festivalsLoaded && !listingsLoaded) return;
+        venuesSeq++; festivalsSeq++; listingsSeq++;
+        evList = []; venueList = []; placeList = []; listingList = [];
         setBlock('place-results', '');
         setBlock('group-search-results', '');
         if (!key) {
-            venuesLoaded = false; festivalsLoaded = false;
+            venuesLoaded = false; festivalsLoaded = false; listingsLoaded = false;
             setBlock('events-results', '');
             setBlock('venues-results', '');
+            setBlock('listings-results', '');
             return;
         }
         const dest = destInfo();
         if (festivalsLoaded) setBlock('events-results', `<div class="craving-msg"><span class="spinner"></span> Checking what’s on in ${esc(dest.name)}…</div>`);
         if (venuesLoaded) setBlock('venues-results', `<div class="craving-msg"><span class="spinner"></span> Finding venues near ${esc(dest.name)}…</div>`);
+        if (listingsLoaded) setBlock('listings-results', `<div class="craving-msg"><span class="spinner"></span> Finding real listings in ${esc(dest.name)}…</div>`);
         clearTimeout(eventsRefreshTimer);
         eventsRefreshTimer = setTimeout(() => {
             if (eventsDestKey() !== key) return;
             if (festivalsLoaded) findFestivals();
             if (venuesLoaded) findVenues();
+            if (listingsLoaded) findListings();
         }, 600);
     }
 
@@ -1756,10 +1785,12 @@
         eventsKey = eventsDestKey();
         const seq = ++festivalsSeq;
         const key = eventsKey;
-        const n = tripDayCount();
+        const ctx = eventsContext();
+        const n = ctx ? ctx.days : tripDayCount();
+        const startISO = ctx ? ctx.startISO : tripStartISO;
         setBlock('events-results', '<div class="craving-msg"><span class="spinner"></span> Checking community event data…</div>');
         try {
-            const list = await fetchWikidataEvents(dest, tripStartISO, isoOf(dayDate(n - 1)));
+            const list = await fetchWikidataEvents(dest, startISO, isoOf(dayDate(n - 1, startISO)));
             if (seq !== festivalsSeq || eventsDestKey() !== key) return; // stale city/dates
             evList = list;
         } catch (e) {
@@ -1777,6 +1808,71 @@
         <div class="ev-actions"><a href="${esc(ev.site || 'https://www.wikidata.org/wiki/' + ev.id)}" target="_blank" rel="noopener noreferrer" title="More info">ℹ️</a>
         <button type="button" data-ev-add="${i}">➕ Add to itinerary</button></div></div>`).join('') +
             '<div class="ev-foot">Source: Wikidata (community-edited, may be incomplete). Check dates and tickets before you go.</div>');
+    }
+
+    // ---- real event listings via optional backend (api/events.js) ----
+    // No backend configured = honest fallback message, never fake listings.
+    function eventsApiUrl() {
+        let saved = '';
+        try { saved = localStorage.getItem('voyage.eventsApiUrl') || ''; } catch (e) { /* ignore */ }
+        const url = String(saved || window.VOYAGE_EVENTS_API_URL || '').trim();
+        return /^https?:\/\//i.test(url) ? url.replace(/\/+$/, '') : '';
+    }
+
+    async function findListings(cat) {
+        if (cat) eventCat = cat;
+        const ctx = eventsContext();
+        if (!ctx) { setBlock('listings-results', '<div class="craving-msg">Choose a destination or meeting city first.</div>'); return; }
+        listingsLoaded = true;
+        eventsKey = eventsDestKey();
+        const seq = ++listingsSeq;
+        const key = eventsKey;
+        const stale = () => seq !== listingsSeq || eventsDestKey() !== key;
+        const api = eventsApiUrl();
+        if (!api) {
+            setBlock('listings-results', '<div class="craving-msg">Real dated listings need the small events backend switched on (see “Events listings backend” below and EVENTS_BACKEND.md in the repo). Until then, use the real venues + date-aware search links — Voyage won’t invent listings.</div>');
+            return;
+        }
+        setBlock('listings-results', `<div class="craving-msg"><span class="spinner"></span> Finding real listings in ${esc(ctx.name)}…</div>`);
+        const endISO = isoOf(dayDate(ctx.days - 1, ctx.startISO));
+        const params = new URLSearchParams({
+            city: ctx.name, lat: String(ctx.lat), lon: String(ctx.lon),
+            start: ctx.startISO, end: endISO, category: eventCat, limit: '20'
+        });
+        try {
+            const ctrl = new AbortController();
+            const timer = setTimeout(() => ctrl.abort(), 15000);
+            const res = await fetch(`${api}?${params}`, { signal: ctrl.signal, headers: { Accept: 'application/json' } });
+            clearTimeout(timer);
+            const body = await res.json().catch(() => null);
+            if (stale()) return;
+            if (!res.ok || !body || !body.ok) {
+                const msg = body && body.error === 'events_backend_not_configured'
+                    ? 'The events backend is deployed but has no provider key yet. Add the key as an env var (EVENTS_BACKEND.md), then try again.'
+                    : 'Couldn’t reach the events listings backend just now. Venues + search links below still work.';
+                setBlock('listings-results', `<div class="craving-msg">${esc(msg)}</div>`);
+                return;
+            }
+            listingList = Array.isArray(body.events) ? body.events : [];
+        } catch (e) {
+            if (stale()) return;
+            setBlock('listings-results', '<div class="craving-msg">Couldn’t reach the events listings backend just now. Venues + search links below still work.</div>');
+            return;
+        }
+        if (!listingList.length) {
+            setBlock('listings-results', `<div class="craving-msg">No real listings found in ${esc(ctx.name)} for these dates from the configured source. That doesn’t mean nothing is on — try the venues and search links below.</div>`);
+            return;
+        }
+        setBlock('listings-results', listingList.map((ev, i) => {
+            const when = ev.display || (ev.start ? String(ev.start).slice(0, 16).replace('T', ' · ') : '');
+            const img = safeUrl(ev.image) ? `<img class="listing-img" src="${esc(ev.image)}" alt="" loading="lazy">` : '';
+            const ticket = safeUrl(ev.ticketUrl || ev.url);
+            return `<div class="ev-row"><div class="ev-main">${img}
+            <div class="ev-name">🎟️ ${esc(ev.title)}</div>
+            <div class="ev-sub">${esc(when)}${ev.venue ? ' · ' + esc(ev.venue) : ''}${ev.priceLabel ? ' · ' + esc(ev.priceLabel) : ''} · via ${esc(ev.source || 'events backend')}</div></div>
+            <div class="ev-actions">${ticket ? `<a href="${esc(ticket)}" target="_blank" rel="noopener noreferrer">🎟️ Tickets</a>` : ''}
+            <button type="button" data-listing-add="${i}">➕ Add to itinerary</button></div></div>`;
+        }).join('') + '<div class="ev-foot">Real listings from the configured events source. Check date, venue and tickets on the listing page before you go.</div>');
     }
 
     // ---- venues: theatres, concert halls, galleries, stadiums (OpenStreetMap) ----
@@ -2135,8 +2231,36 @@
         if (ds.evCat) {
             document.querySelectorAll('#events-cats .craving-chip').forEach((el) =>
                 el.classList.toggle('active', el === btn));
+            eventCat = ds.evCat;
+            if (listingsLoaded) findListings(ds.evCat);
             if (ds.evCat === 'festivals') { findFestivals(); return; }
             findVenues(ds.evCat);
+            return;
+        }
+        if (btn.id === 'listings-find') { findListings(); return; }
+        if (btn.id === 'events-api-save') {
+            const input = $('events-api-url');
+            const url = input ? input.value.trim() : '';
+            try {
+                if (url) localStorage.setItem('voyage.eventsApiUrl', url);
+                else localStorage.removeItem('voyage.eventsApiUrl');
+            } catch (e) { /* ignore */ }
+            listingsLoaded = false;
+            setBlock('listings-results', `<div class="craving-msg">${url ? 'Events backend URL saved for this browser. Tap “Find real listings”.' : 'Events backend URL cleared. Listings are off; venues + search links remain.'}</div>`);
+            return;
+        }
+        if (ds.listingAdd != null) {
+            const ev = listingList[Number(ds.listingAdd)];
+            if (!ev) return;
+            const startISO = ev.start ? String(ev.start).slice(0, 10) : null;
+            const time = ev.start && String(ev.start).length >= 16 ? String(ev.start).slice(11, 16) : '19:00';
+            openAddDialog({
+                kind: 'event', title: ev.title,
+                lat: Number.isFinite(ev.lat) ? ev.lat : undefined,
+                lon: Number.isFinite(ev.lon) ? ev.lon : undefined,
+                venueName: ev.venue || '', approx: ev.lat == null,
+                rangeStart: startISO, rangeEnd: startISO, time, dwell: 120
+            });
             return;
         }
         if (ds.evAdd != null) {
@@ -2215,6 +2339,8 @@
             }
             const input = $('place-search-input');
             if (input) input.addEventListener('keydown', (e) => { if (e.key === 'Enter') runPlaceSearch(); });
+            const apiInput = $('events-api-url');
+            if (apiInput) apiInput.value = eventsApiUrl();
             refreshEventsCard();
         }
     }
@@ -2237,7 +2363,7 @@
             extrasSig = anchorsSig();
             saveExtras(); renderExtras(); refreshEventsCard();
         },
-        getTripStart: () => tripStartISO, destInfo, findVenues, findFestivals, dedupeVenues, balanceVenues, venueType,
+        getTripStart: () => tripStartISO, destInfo, eventsContext, findVenues, findFestivals, findListings, eventsApiUrl, dedupeVenues, balanceVenues, venueType,
         setTripStart: (iso) => { tripStartISO = iso; refreshEventsCard(); }, refreshEventsCard
     };
 })();

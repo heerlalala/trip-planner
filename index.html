@@ -27,7 +27,7 @@
 
   <!-- App Styles -->
   <!-- Bump ?v= on every deploy so browsers never mix new/old JS -->
-  <link rel="stylesheet" href="styles.css?v=20261222b">
+  <link rel="stylesheet" href="styles.css?v=20261222c">
 </head>
 
 <body>
@@ -302,6 +302,44 @@
           </div>
         </div>
 
+        <!-- Meet-up / convergence trips -->
+        <div class="glass-card meet-card" id="meet-card">
+          <div class="glass-card-header">
+            <div class="icon">🧭</div>
+            <h3>Meet-up trip — arrive from different cities</h3>
+          </div>
+          <p class="events-intro">Everyone travels from their own city to one meeting city, each with their own budget — then food, shopping and events together, and optionally onward together (Delhi → mountains). Share it with the same link in “Plan with friends”; friends add their own leg and send it back. Anyone with the link can see the trip.</p>
+          <label class="meet-toggle"><input type="checkbox" id="meet-enabled"> Meet-up mode</label>
+          <div id="meet-body" style="display:none">
+            <div class="meet-grid">
+              <label>Meeting city
+                <span class="meet-row"><input type="text" id="meet-city-input" maxlength="60" placeholder="Delhi" aria-label="Meeting city">
+                <button type="button" class="craving-go" id="meet-city-search">Search</button></span>
+              </label>
+              <label>Together from <input type="date" id="meet-start"></label>
+              <label>Days together <input type="number" id="meet-days" min="1" max="30" value="3"></label>
+              <label>Shared budget ₹ (total) <input type="number" id="meet-shared-budget" min="0" step="1000" placeholder="e.g. 30000"></label>
+            </div>
+            <div class="events-results" id="meet-city-results" aria-live="polite"></div>
+            <div class="meet-row">
+              <button type="button" class="craving-go" id="meet-add-me">➕ Add me</button>
+              <button type="button" class="craving-go" id="meet-add-traveller">➕ Add traveller</button>
+              <button type="button" class="craving-link" id="meet-example">Try the Mumbai + Bengaluru + Hyderabad → Delhi example</button>
+            </div>
+            <div id="meet-travellers"></div>
+            <div class="meet-grid">
+              <label>Onward together (optional)
+                <span class="meet-row"><input type="text" id="meet-onward-input" maxlength="60" placeholder="Manali" aria-label="Onward destination">
+                <button type="button" class="craving-go" id="meet-onward-search">Search</button></span>
+              </label>
+              <label>Onward days <input type="number" id="meet-onward-days" min="0" max="30" placeholder="3"></label>
+            </div>
+            <div class="events-results" id="meet-onward-results" aria-live="polite"></div>
+            <div class="events-status" id="meet-status" aria-live="polite"></div>
+            <div id="meet-phases"></div>
+          </div>
+        </div>
+
         <!-- Craving finder -->
         <div class="glass-card craving-card" id="craving-card">
           <div class="glass-card-header">
@@ -349,8 +387,22 @@
             <button type="button" class="craving-chip" data-ev-cat="food">🍴 Food</button>
             <button type="button" class="craving-chip" data-ev-cat="sports">⚽ Sports</button>
           </div>
-          <p class="ev-foot">Honest sources: festival listings come from Wikidata, venues are real places from OpenStreetMap, and the chips below are date-aware <em>search links</em> (not listings) — always check dates and tickets before you go.</p>
+          <p class="ev-foot">Honest sources: real listings appear only when an events backend is configured (source shown on each listing); festival listings come from Wikidata, venues are real places from OpenStreetMap, and the chips below are date-aware <em>search links</em> (not listings) — always check dates and tickets before you go.</p>
           <div class="events-links" id="events-links"></div>
+
+          <div class="events-block">
+            <div class="events-block-title">Real event listings on your dates</div>
+            <button type="button" class="craving-go events-btn" id="listings-find">🎟️ Find real listings</button>
+            <div class="events-results" id="listings-results" aria-live="polite"></div>
+            <details class="events-api-settings">
+              <summary>Events listings backend (optional)</summary>
+              <p class="ev-foot">Real dated listings need a small backend holding an API key — see EVENTS_BACKEND.md in the repo. Paste your deployed events API URL here to switch listings on for this browser. Leave empty and Voyage honestly shows venues + search links instead. Never paste an API key here.</p>
+              <div class="craving-search">
+                <input type="url" id="events-api-url" placeholder="https://your-events-api.example.com/api/events" aria-label="Events API URL">
+                <button type="button" id="events-api-save" class="craving-go">Save</button>
+              </div>
+            </details>
+          </div>
 
           <div class="events-block">
             <div class="events-block-title">Festivals &amp; fairs on your dates</div>
@@ -492,9 +544,11 @@
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" defer></script>
 
   <!-- App Script -->
-  <script src="app.js?v=20261222b" defer></script>
-  <script src="planner.js?v=20261222b" defer></script>
-  <script src="group.js?v=20261222b" defer></script>
+  <script src="app.js?v=20261222c" defer></script>
+  <script src="planner.js?v=20261222c" defer></script>
+  <script>window.VOYAGE_EVENTS_API_URL = window.VOYAGE_EVENTS_API_URL || '';</script>
+  <script src="meet.js?v=20261222c" defer></script>
+  <script src="group.js?v=20261222c" defer></script>
 </body>
 
 </html>

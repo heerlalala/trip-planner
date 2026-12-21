@@ -86,8 +86,11 @@
 
     function slimBundle(bundle) {
         const t = bundle.t || {};
+        const meet = window.VoyageMeet && window.VoyageMeet.sanitizeMeet
+            ? window.VoyageMeet.sanitizeMeet(bundle.m) : null;
         return {
-            v: 1,
+            v: 2,
+            m: meet,
             by: String(bundle.by || '').slice(0, 30),
             t: {
                 stops: (t.stops || []).map(slimPlace).filter(Boolean).slice(0, 12),
@@ -154,7 +157,7 @@
             throw new Error('This does not look like a Voyage trip link.');
         }
         const bundle = JSON.parse(json);
-        if (!bundle || bundle.v !== 1 || !bundle.t) throw new Error('This trip link is not supported.');
+        if (!bundle || (bundle.v !== 1 && bundle.v !== 2) || !bundle.t) throw new Error('This trip link is not supported.');
         return slimBundle(bundle);
     }
 
@@ -238,6 +241,7 @@
         }
         return slimBundle({
             by: myName,
+            m: window.VoyageMeet ? window.VoyageMeet.getState() : null,
             t: trip,
             s: planner.getTripStart ? planner.getTripStart() : null,
             x: planner.getExtras ? planner.getExtras() : [],
@@ -245,10 +249,14 @@
         });
     }
 
+    function bundleDestination(bundle) {
+        if (bundle.m && bundle.m.enabled && bundle.m.meeting) return bundle.m.meeting;
+        return resolveDestination(bundle.t);
+    }
     async function buildShareUrl() {
         const bundle = snapshotBundle();
-        if (!resolveDestination(bundle.t)) {
-            throw new Error('Pick a destination first, then share the trip.');
+        if (!bundleDestination(bundle)) {
+            throw new Error('Pick a destination or a meeting city first, then share the trip.');
         }
         const encoded = await encodePayload(bundle);
         const url = `${location.origin}${location.pathname}#trip=${encoded}`;
@@ -306,7 +314,7 @@
         // Resolve from the trip snapshot first (works immediately after a
         // fresh selection, and even with older cached app/planner code);
         // planner.destInfo is only a secondary source.
-        const dest = resolveDestination(snapshotBundle().t)
+        const dest = bundleDestination(snapshotBundle())
             || (planner.destInfo ? planner.destInfo() : null);
         if (!dest) { if (box) box.innerHTML = '<div class="craving-msg">Choose a destination first, then search places there.</div>'; return; }
         if (box) box.innerHTML = '<div class="craving-msg"><span class="spinner"></span> Searching real places…</div>';
@@ -365,6 +373,7 @@
         const planner = window.VoyagePlanner || {};
         if (window.clearVoyagePlan) window.clearVoyagePlan();
         if (window.VoyageTrip) window.VoyageTrip.apply(bundle.t);
+        if (window.VoyageMeet) window.VoyageMeet.setState(bundle.m || null);
         if (planner.setExtras) planner.setExtras(bundle.x || [], bundle.s || undefined);
         if (opts && opts.wishlistMode === 'replace') wishlist = (bundle.w || []).map(sanitizeWish);
         persist(); renderWishlist();
@@ -382,20 +391,27 @@
             return;
         }
         const local = snapshotBundle();
-        const hasLocal = !!(local.t.destination || local.t.stops.length);
-        const destName = (bundle.t.destination && bundle.t.destination.name)
+        const hasLocal = !!(local.t.destination || local.t.stops.length
+            || (local.m && local.m.enabled && local.m.meeting));
+        const destName = (bundle.m && bundle.m.meeting && bundle.m.meeting.name)
+            || (bundle.t.destination && bundle.t.destination.name)
             || (bundle.t.stops.length && bundle.t.stops[bundle.t.stops.length - 1].name) || 'your trip';
         const from = bundle.by ? ` from <strong>${esc(bundle.by)}</strong>` : '';
 
-        if (hasLocal && sameTrip(local.t, bundle.t)) {
+        const sameMeet = window.VoyageMeet && window.VoyageMeet.sameMeeting
+            && window.VoyageMeet.sameMeeting(local.m, bundle.m);
+        if (hasLocal && (sameTrip(local.t, bundle.t) || sameMeet)) {
             // Send-back from a friend: merge, never overwrite the organiser.
             const merged = mergeWishlist(wishlist, bundle.w || []);
             wishlist = merged.list;
+            const meetChanges = window.VoyageMeet && bundle.m
+                ? window.VoyageMeet.mergeIncoming(bundle.m) : [];
             const extrasAdded = mergeExtras(bundle.x || []);
             persist(); renderWishlist();
             const bits = [];
             if (merged.added.length) bits.push(`${merged.added.length} new must-do${merged.added.length > 1 ? 's' : ''}: ${merged.added.map((x) => esc(x.title)).join(', ')}`);
             if (extrasAdded) bits.push(`${extrasAdded} itinerary addition${extrasAdded > 1 ? 's' : ''}`);
+            meetChanges.forEach((c) => bits.push(esc(c)));
             showBanner(`👥 <strong>Shared trip${from} merged.</strong> ${bits.length ? bits.join(' · ') + '.' : 'No new must-dos — you already had everything.'} Heart ideas below, then copy the link to send it on.`);
             return;
         }
@@ -406,10 +422,10 @@
         }
         applyBundle(bundle, { wishlistMode: 'replace' });
         const stashBtn = hasLocal ? ' <button type="button" class="craving-link" id="shared-restore">↩️ Restore my trip</button>' : '';
-        showBanner(`👥 <strong>You’re viewing a shared trip${from} to ${esc(destName)}.</strong> Add your must-dos in “Plan with friends”, heart ideas, then copy the updated link and send it back.${stashBtn}`);
+        showBanner(`👥 <strong>You’re viewing a shared trip${from} to ${esc(destName)}.</strong> ${bundle.m && bundle.m.enabled ? 'Add yourself in “Meet-up trip” with your city and budget, add must-dos, then copy the updated link and send it back.' : 'Add your must-dos in “Plan with friends”, heart ideas, then copy the updated link and send it back.'}${stashBtn}`);
         const restore = $('shared-restore');
         if (restore) restore.addEventListener('click', restoreStash);
-        const card = $('group-card');
+        const card = (bundle.m && bundle.m.enabled && $('meet-card')) || $('group-card');
         if (card && card.scrollIntoView) setTimeout(() => card.scrollIntoView({ behavior: 'smooth', block: 'start' }), 600);
     }
 
@@ -436,7 +452,7 @@
         $('group-whatsapp').addEventListener('click', async () => {
             try {
                 const url = await buildShareUrl();
-                const dest = resolveDestination(snapshotBundle().t);
+                const dest = bundleDestination(snapshotBundle());
                 const text = `👥 Plan our trip${dest ? ' to ' + dest.name : ''} with me on Voyage! Add your must-dos and send the link back: ${url}`;
                 window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, '_blank', 'noopener');
             } catch (e) { status(e.message); }
@@ -505,6 +521,7 @@
     }
 
     window.clearVoyageGroup = () => {
+        if (window.VoyageMeet) window.VoyageMeet.clear();
         wishlist = [];
         persist(); renderWishlist(); status('');
         if (/(?:^#|&)trip=/.test(location.hash || '')) history.replaceState(null, '', location.pathname);
@@ -514,8 +531,10 @@
     };
     window.VoyageGroup = {
         encodePayload, decodePayload, mergeWishlist, toggleVote, wishlistKey,
-        sanitizeWish, slimBundle, sameTrip, resolveDestination, snapshotBundle, buildShareUrl,
-        getWishlist: () => wishlist
+        sanitizeWish, slimBundle, sameTrip, resolveDestination, bundleDestination, snapshotBundle, buildShareUrl,
+        getWishlist: () => wishlist,
+        getName: () => { const el = $('group-name'); return ((el && el.value) || myName || '').trim().slice(0, 30); },
+        addWishItem: (item) => addWish({ id: uid(), ...item })
     };
 
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);

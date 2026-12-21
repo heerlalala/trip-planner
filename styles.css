@@ -3058,3 +3058,29 @@ h4 {
 .ev-name, .ev-sub { overflow-wrap: break-word; }
 .ev-actions { flex: 0 1 auto; flex-wrap: wrap; justify-content: flex-end; margin-left: auto; }
 .group-wish-row .ev-main { flex-basis: 180px; }
+
+/* ---- Meet-up / convergence trips + event listings ---- */
+.meet-toggle { display: flex; align-items: center; gap: 8px; font-size: 0.9rem; color: var(--text-primary); margin-bottom: var(--space-sm); cursor: pointer; }
+.meet-toggle input { width: 20px; height: 20px; flex: 0 0 auto; }
+.meet-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr)); gap: var(--space-sm); margin-bottom: var(--space-sm); }
+.meet-grid label { display: flex; flex-direction: column; gap: 6px; font-size: 0.78rem; color: var(--text-secondary); min-width: 0; }
+.meet-grid input, .meet-grid select, .meet-traveller input, .meet-traveller select {
+    padding: 10px 12px; background: var(--bg-elevated); border: 1px solid transparent;
+    border-radius: var(--border-radius-sm); color: var(--text-primary); font-family: inherit;
+    font-size: 0.9rem; min-width: 0; max-width: 100%; box-sizing: border-box; width: 100%;
+}
+.meet-row { display: flex; flex-wrap: wrap; gap: var(--space-xs); align-items: center; margin-bottom: var(--space-sm); }
+.meet-row > input { flex: 1 1 140px; }
+.meet-row .craving-go { flex: 0 1 auto; padding: 10px 12px; min-height: 44px; }
+.meet-traveller {
+    border: 1px solid rgba(129, 140, 248, 0.35); border-radius: var(--border-radius-sm);
+    padding: 12px; margin-bottom: var(--space-sm); background: rgba(99, 102, 241, 0.08);
+}
+.meet-traveller > input { margin-bottom: var(--space-sm); }
+.meet-traveller .ev-sub { overflow-wrap: break-word; }
+.events-api-settings { margin-top: var(--space-sm); font-size: 0.82rem; color: var(--text-secondary); }
+.events-api-settings summary { cursor: pointer; padding: 6px 0; }
+.listing-img { width: 100%; max-height: 140px; object-fit: cover; border-radius: var(--border-radius-sm); margin-bottom: 6px; }
+@media (max-width: 768px) {
+    .meet-row .craving-go { flex: 1 1 130px; }
+}
