@@ -273,7 +273,8 @@ function initMap() {
         zoomControl: true,
         // Fractional zoom: integer snapping made tall India-wide fits
         // (Bengaluru->Manali) drop a whole zoom level to Arabia-China.
-        zoomSnap: 0.25,
+        // 0.1 matches meetFitView's exact-fit snapping (zoom 6.0 desktop).
+        zoomSnap: 0.1,
         zoomDelta: 0.5
     });
 

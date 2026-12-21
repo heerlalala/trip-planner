@@ -281,11 +281,14 @@ return { meet: sanitizeMeet(meet, { keepIncomplete: true }), changes };
 
     // Exact Web-Mercator fit for the meet-up pins. Leaflet's default
     // integer zoomSnap is the Arabia-to-China bug: the example pins
-    // (Bengaluru 12.97N to Manali 32.24N) need zoom ~5.9 on a desktop
-    // map, fitBounds snaps DOWN to 5, and at zoom 5 a ~1520px-wide map
-    // shows ~67 degrees of longitude. Computing the fractional zoom
-    // (snapped down to the map's 0.25 zoomSnap, so pins always fit)
-    // frames India instead. Pure + unit-tested.
+    // (Bengaluru 12.97N to Manali 32.24N) need zoom ~5.96 on a
+    // 1520x959 desktop map (14px padding), fitBounds snaps DOWN to 5,
+    // and at zoom 5 that map shows ~67 degrees of longitude. Snap the
+    // exact fit UP to the nearest 0.1 (the map's zoomSnap) instead:
+    // desktop zoom 6.0 (~33.4deg span), 390x700 phone zoom 5.5. The
+    // 14px padding absorbs the tiny upward snap; if a pin centre
+    // would still land outside the viewport, step down 0.1 until all
+    // pin centres are inside. Pure + unit-tested.
     function meetFitView(pts, size, opts) {
         const clean = (pts || []).map((p) => Array.isArray(p)
             ? { lat: Number(p[0]), lon: Number(p[1]) }
@@ -293,7 +296,7 @@ return { meet: sanitizeMeet(meet, { keepIncomplete: true }), changes };
             .filter((p) => Number.isFinite(p.lat) && Number.isFinite(p.lon)
                 && Math.abs(p.lat) <= 85 && Math.abs(p.lon) <= 180);
         if (!clean.length || !size || !(size.x > 0) || !(size.y > 0)) return null;
-        const pad = opts && Number.isFinite(opts.padding) ? opts.padding : 28;
+        const pad = opts && Number.isFinite(opts.padding) ? opts.padding : 14;
         const maxZoom = opts && Number.isFinite(opts.maxZoom) ? opts.maxZoom : 8;
         const proj = (p) => {
             const r = p.lat * Math.PI / 180;
@@ -308,10 +311,19 @@ return { meet: sanitizeMeet(meet, { keepIncomplete: true }), changes };
         const availX = Math.max(40, size.x - pad * 2), availY = Math.max(40, size.y - pad * 2);
         const scaleX = maxX > minX ? availX / (256 * (maxX - minX)) : Infinity;
         const scaleY = maxY > minY ? availY / (256 * (maxY - minY)) : Infinity;
+        const cx = (minX + maxX) / 2, cy = (minY + maxY) / 2;
         let zoom = Math.log2(Math.min(scaleX, scaleY));
         if (!Number.isFinite(zoom)) zoom = maxZoom;
-        zoom = Math.min(maxZoom, Math.floor(zoom * 4) / 4); // snap down: pins fit
-        const cx = (minX + maxX) / 2, cy = (minY + maxY) / 2;
+        // Snap UP to nearest 0.1 (epsilon keeps an exact 6.0 at 6.0),
+        // then step down 0.1 while any pin centre is outside.
+        zoom = Math.min(maxZoom, Math.ceil((zoom - 1e-9) * 10) / 10);
+        const centresInside = (z) => {
+            const w = 256 * 2 ** z;
+            return xy.every((q) => Math.abs((q.x - cx) * w) <= size.x / 2 + 0.5
+                && Math.abs((q.y - cy) * w) <= size.y / 2 + 0.5);
+        };
+        while (zoom > 0 && !centresInside(zoom)) zoom = Math.round((zoom - 0.1) * 10) / 10;
+        zoom = Math.round(zoom * 10) / 10;
         const center = {
             lat: Math.atan(Math.sinh(Math.PI * (1 - 2 * cy))) * 180 / Math.PI,
             lon: cx * 360 - 180
@@ -701,7 +713,7 @@ renderPhases(summaries);
             map.invalidateSize({ pan: false });
             // Fractional exact fit (see meetFitView): integer-zoom
             // fitBounds snapped this to zoom 5 = Arabia-to-China.
-            const view = meetFitView(pts, map.getSize(), { padding: 28, maxZoom: 8 });
+            const view = meetFitView(pts, map.getSize(), { padding: 14, maxZoom: 8 });
             if (view) map.setView([view.center.lat, view.center.lon], view.zoom, { animate: false });
         };
         doFit();

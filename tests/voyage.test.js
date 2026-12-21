@@ -270,37 +270,67 @@ async function main() {
     await check('meetFitView frames example pins at India scale, not Arabia-China', () => {
         const pts = [[28.6139, 77.209], [19.076, 72.8777], [12.9716, 77.5946],
             [17.385, 78.4867], [32.2396, 77.1887]];
-        // Desktop map beside 400px sidebar at 1920x959.
+        const proj = (lat, lon, zoom) => {
+            const r = lat * Math.PI / 180, w = 256 * 2 ** zoom;
+            return [(lon + 180) / 360 * w,
+                (1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2 * w];
+        };
+        const assertCentresInside = (view, size) => {
+            const [cx, cy] = proj(view.center.lat, view.center.lon, view.zoom);
+            for (const [lat, lon] of pts) {
+                const [x, y] = proj(lat, lon, view.zoom);
+                assert.ok(Math.abs(x - cx) <= size.x / 2 + 0.5, 'pin centre x inside');
+                assert.ok(Math.abs(y - cy) <= size.y / 2 + 0.5, 'pin centre y inside');
+            }
+        };
+        // Desktop 1520x959, 14px padding: exact fit ~5.962 snaps UP to
+        // zoom 6.0, ~33.4deg longitude span (integer snap to 5 = ~67deg).
         const v = meet.meetFitView(pts, { x: 1520, y: 959 });
         assert.ok(v, 'view computed');
-        // Exact fit is ~5.9; integer snap to 5 showed ~67deg longitude.
-        assert.ok(v.zoom >= 5.5 && v.zoom <= 6, 'zoom ' + v.zoom);
+        assert.strictEqual(v.zoom, 6.0, 'desktop zoom ' + v.zoom);
         const lngSpan = 1520 / (256 * 2 ** v.zoom) * 360;
-        assert.ok(lngSpan < 45, 'visible longitude span ' + lngSpan);
+        assert.ok(lngSpan > 33 && lngSpan < 34, 'visible longitude span ' + lngSpan);
         assert.ok(v.center.lat > 20 && v.center.lat < 25, v.center);
         assert.ok(v.center.lon > 73 && v.center.lon < 78, v.center);
         assert.deepStrictEqual(
             [v.bounds.south, v.bounds.north, v.bounds.west, v.bounds.east],
             [12.9716, 32.2396, 72.8777, 78.4867]);
-        // Every pin projects inside the padded viewport at this zoom.
-        const proj = (lat, lon) => {
-            const r = lat * Math.PI / 180, w = 256 * 2 ** v.zoom;
-            return [(lon + 180) / 360 * w,
-                (1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2 * w];
-        };
-        const [cx, cy] = proj(v.center.lat, v.center.lon);
-        for (const [lat, lon] of pts) {
-            const [x, y] = proj(lat, lon);
-            assert.ok(Math.abs(x - cx) <= 1520 / 2 - 28 + 1, 'pin x inside');
-            assert.ok(Math.abs(y - cy) <= 959 / 2 - 28 + 1, 'pin y inside');
-        }
-        // Phone-size map still fits all pins (lower fractional zoom).
+        assertCentresInside(v, { x: 1520, y: 959 });
+        // Phone 390x700: exact fit ~5.491 snaps up to 5.5, pins inside.
         const m = meet.meetFitView(pts, { x: 390, y: 700 });
-        assert.ok(m.zoom >= 5 && m.zoom < v.zoom, 'mobile zoom ' + m.zoom);
+        assert.strictEqual(m.zoom, 5.5, 'mobile zoom ' + m.zoom);
+        assertCentresInside(m, { x: 390, y: 700 });
+        // Explicit 14px padding matches the default.
+        assert.strictEqual(meet.meetFitView(pts, { x: 1520, y: 959 }, { padding: 14 }).zoom, 6.0);
         // Junk/stray points are rejected, never widen the frame.
         const junk = meet.meetFitView([...pts, [999, 999], [NaN, 0]], { x: 1520, y: 959 });
         assert.strictEqual(junk.zoom, v.zoom);
         assert.strictEqual(meet.meetFitView([], { x: 800, y: 600 }), null);
+        // Leaflet must allow the fractional zooms meetFitView returns.
+        const appJs = fs.readFileSync(path.join(__dirname, '..', 'app.js'), 'utf8');
+        assert.ok(/zoomSnap:\s*0\.1\b/.test(appJs), 'Leaflet zoomSnap 0.1');
+    });
+
+    await check('CSS regression: final header wrap rules come after older nowrap', () => {
+        const css = fs.readFileSync(path.join(__dirname, '..', 'styles.css'), 'utf8');
+        const marker = 'Final header-clipping fix (must stay last)';
+        const finalAt = css.lastIndexOf(marker);
+        assert.ok(finalAt > 0, 'final header block present');
+        assert.ok(finalAt > css.lastIndexOf('.plan-meta-chunk { white-space: nowrap; }'),
+            'final rules after older nowrap chunk rule');
+        assert.ok(finalAt > css.lastIndexOf('.plan-title-main { white-space: nowrap; }'),
+            'final rules after older nowrap title rule');
+        const tail = css.slice(finalAt);
+        for (const needle of [
+            '.trip-plan, .plan-header, .plan-header > div:first-child',
+            'width: 100%; min-width: 0; max-width: 100%; box-sizing: border-box;',
+            '.plan-meta, .plan-day-summary',
+            'flex-wrap: wrap',
+            '.plan-meta-chunk, .plan-day-summary .plan-meta-chunk',
+            'white-space: normal; overflow-wrap: anywhere;',
+            '.plan-header-actions',
+            'flex: 1 1 100%; width: 100%;'
+        ]) assert.ok(tail.includes(needle), 'final CSS missing: ' + needle);
     });
 
     // --- Events backend ----------------------------------------------------

@@ -3132,3 +3132,31 @@ h4 {
 .plan-day-summary { display: flex; flex-wrap: wrap; column-gap: 0.35em; row-gap: 2px; max-width: 100%; box-sizing: border-box; }
 .plan-day-summary .plan-meta-chunk { white-space: normal; }
 .plan-header-actions { flex: 1 1 100%; justify-content: flex-start; }
+
+/* Final header-clipping fix (must stay last): the itinerary header
+   title/meta column gets the full card width, meta wraps instead of
+   clipping at the sidebar edge, and actions take their own row.
+   Overrides every older nowrap/squeeze rule above. */
+.trip-plan, .plan-header, .plan-header > div:first-child {
+    width: 100%; min-width: 0; max-width: 100%; box-sizing: border-box;
+}
+.plan-header { flex-wrap: wrap; }
+.plan-header > div:first-child { flex: 1 1 100%; }
+.plan-title-main {
+    width: 100%; min-width: 0; max-width: 100%; box-sizing: border-box;
+    white-space: normal; overflow-wrap: anywhere;
+}
+.plan-meta, .plan-day-summary {
+    display: flex; flex-wrap: wrap; align-items: baseline;
+    width: 100%; min-width: 0; max-width: 100%; box-sizing: border-box;
+    column-gap: 0.35em; row-gap: 2px;
+}
+.plan-meta-chunk, .plan-day-summary .plan-meta-chunk {
+    white-space: normal; overflow-wrap: anywhere;
+    min-width: 0; max-width: 100%; box-sizing: border-box;
+}
+.plan-meta-sep { white-space: normal; }
+.plan-header-actions {
+    flex: 1 1 100%; width: 100%; min-width: 0; max-width: 100%;
+    box-sizing: border-box; flex-wrap: wrap; justify-content: flex-start;
+}
