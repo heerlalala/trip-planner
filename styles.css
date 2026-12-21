@@ -3049,3 +3049,12 @@ h4 {
     .group-wish-row .ev-actions { justify-content: flex-start; }
     .group-share-row .craving-go { flex-basis: 100%; }
 }
+
+/* Fix round: wishlist/venue names must not wrap word-by-word in the
+   ~390px sidebar. Name gets a real flex basis; action buttons wrap
+   below it instead of squeezing it to one word per line. */
+.ev-row { flex-wrap: wrap; }
+.ev-main { flex: 1 1 160px; min-width: min(160px, 100%); }
+.ev-name, .ev-sub { overflow-wrap: break-word; }
+.ev-actions { flex: 0 1 auto; flex-wrap: wrap; justify-content: flex-end; margin-left: auto; }
+.group-wish-row .ev-main { flex-basis: 180px; }

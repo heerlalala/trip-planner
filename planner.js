@@ -1067,7 +1067,7 @@
             const t = $('plan-start-time');
             const d = $('plan-start-date');
             if (t && t.value) draft.startTime = t.value;
-            if (d && d.value) { draft.startDate = d.value; tripStartISO = d.value; }
+            if (d && d.value) { draft.startDate = d.value; tripStartISO = d.value; refreshEventsCard(); }
             if (!Object.values(draft.cover).some(Boolean)) {
                 $('plan-modal-error').textContent = 'Pick at least one thing to cover.';
                 return;
@@ -1563,7 +1563,11 @@
 
     function destInfo() {
         const a = getAnchors();
-        const d = a.length ? a[a.length - 1] : state.currentDestination;
+        // A lone origin stop is not a destination yet; destination-only
+        // trips carry currentDestination, routed trips have 2+ anchors.
+        const d = state.currentDestination
+            ? (a.length ? a[a.length - 1] : state.currentDestination)
+            : (a.length >= 2 ? a[a.length - 1] : null);
         if (!d) return null;
         let name = String(d.name || '').split(',')[0].trim();
         if (!name || /^(stop|starting point|unknown location)$/i.test(name)) {
@@ -1598,6 +1602,47 @@
     let venueList = [];
     let placeList = [];
     let evCache = new Map();
+    let venueCache = new Map();
+    let venuesLoaded = false;
+    let festivalsLoaded = false;
+    let eventsKey = '';
+    let eventsRefreshTimer = null;
+    let venuesSeq = 0;
+    let festivalsSeq = 0;
+    function eventsDestKey() {
+        const dest = destInfo();
+        if (!dest) return '';
+        return `${dest.lat.toFixed(2)},${dest.lon.toFixed(2)}|${tripStartISO}|${tripDayCount()}`;
+    }
+    // Destination/dates changed: never leave the previous city's venues or
+    // festivals on screen. Invalidate immediately, then (debounced, cached)
+    // re-run only the blocks the user had actually loaded.
+    function scheduleEventsRefresh() {
+        const key = eventsDestKey();
+        if (key === eventsKey) return;
+        const hadKey = eventsKey;
+        eventsKey = key;
+        if (!hadKey && !venuesLoaded && !festivalsLoaded) return;
+        venuesSeq++; festivalsSeq++;
+        evList = []; venueList = []; placeList = [];
+        setBlock('place-results', '');
+        setBlock('group-search-results', '');
+        if (!key) {
+            venuesLoaded = false; festivalsLoaded = false;
+            setBlock('events-results', '');
+            setBlock('venues-results', '');
+            return;
+        }
+        const dest = destInfo();
+        if (festivalsLoaded) setBlock('events-results', `<div class="craving-msg"><span class="spinner"></span> Checking what’s on in ${esc(dest.name)}…</div>`);
+        if (venuesLoaded) setBlock('venues-results', `<div class="craving-msg"><span class="spinner"></span> Finding venues near ${esc(dest.name)}…</div>`);
+        clearTimeout(eventsRefreshTimer);
+        eventsRefreshTimer = setTimeout(() => {
+            if (eventsDestKey() !== key) return;
+            if (festivalsLoaded) findFestivals();
+            if (venuesLoaded) findVenues();
+        }, 600);
+    }
 
     function setBlock(id, html) {
         const el = $(id);
@@ -1643,6 +1688,7 @@
         if (start && start.value !== tripStartISO) start.value = tripStartISO;
         renderEventLinks();
         renderExtras();
+        scheduleEventsRefresh();
     }
 
     // ---- festivals & fairs (community data from Wikidata; best effort) ----
@@ -1706,11 +1752,18 @@
     async function findFestivals() {
         const dest = destInfo();
         if (!dest) { setBlock('events-results', '<div class="craving-msg">Choose a destination first.</div>'); return; }
+        festivalsLoaded = true;
+        eventsKey = eventsDestKey();
+        const seq = ++festivalsSeq;
+        const key = eventsKey;
         const n = tripDayCount();
         setBlock('events-results', '<div class="craving-msg"><span class="spinner"></span> Checking community event data…</div>');
         try {
-            evList = await fetchWikidataEvents(dest, tripStartISO, isoOf(dayDate(n - 1)));
+            const list = await fetchWikidataEvents(dest, tripStartISO, isoOf(dayDate(n - 1)));
+            if (seq !== festivalsSeq || eventsDestKey() !== key) return; // stale city/dates
+            evList = list;
         } catch (e) {
+            if (seq !== festivalsSeq || eventsDestKey() !== key) return;
             setBlock('events-results', '<div class="craving-msg">Couldn’t reach the event data just now. Use the search links above instead.</div>');
             return;
         }
@@ -1757,33 +1810,89 @@
         return '📍 Venue';
     }
 
+    // Collapse near-duplicates like "Albert Hall" / "Albert Hall Museum"
+    // (same place, two OSM entries): similar names within ~200m keep the
+    // richer/longer-named entry. Distinct venues in one complex survive
+    // because their names are not token-subsets of each other.
+    function venueNameTokens(name) {
+        return new Set(String(name || '').toLowerCase().replace(/[^a-z0-9 ]/g, ' ')
+            .split(/\s+/).filter((w) => w && !['the', 'of', 'and'].includes(w)));
+    }
+    function dedupeVenues(list) {
+        const out = [];
+        const score = (p) => Object.keys(p.tags || {}).length * 10 + String(p.name || '').length;
+        for (const p of list || []) {
+            const toks = venueNameTokens(p.name);
+            const idx = out.findIndex((q) => {
+                if (haversineDistance(p.lat, p.lon, q.lat, q.lon) > 0.2) return false;
+                const qt = venueNameTokens(q.name);
+                const subset = (a, b) => [...a].every((w) => b.has(w));
+                return subset(toks, qt) || subset(qt, toks);
+            });
+            if (idx < 0) out.push(p);
+            else if (score(p) > score(out[idx])) out[idx] = Object.assign({}, p, { dist: out[idx].dist });
+        }
+        return out;
+    }
+    // Round-robin by venue type so "All" is not 12 museums: nearest of each
+    // type first, then next-nearest, until the limit.
+    function balanceVenues(list, limit) {
+        const byType = new Map();
+        [...list].sort((a, b) => a.dist - b.dist).forEach((v) => {
+            const t = venueType(v.tags || {});
+            if (!byType.has(t)) byType.set(t, []);
+            byType.get(t).push(v);
+        });
+        const queues = [...byType.values()];
+        const out = [];
+        while (out.length < limit && queues.some((q) => q.length)) {
+            for (const q of queues) {
+                if (q.length && out.length < limit) out.push(q.shift());
+            }
+        }
+        return out;
+    }
+
     async function findVenues(cat) {
         if (cat && EVENT_CATS[cat]) eventCat = cat;
         const spec = EVENT_CATS[eventCat] || EVENT_CATS.all;
         const dest = destInfo();
         if (!dest) { setBlock('venues-results', '<div class="craving-msg">Choose a destination first.</div>'); return; }
-        setBlock('venues-results', `<div class="craving-msg"><span class="spinner"></span> Finding ${esc(spec.label)} near ${esc(dest.name)}…</div>`);
-        const finish = (list) => dedupePlaces(list)
-            .map((p) => Object.assign(p, { dist: haversineDistance(dest.lat, dest.lon, p.lat, p.lon) }))
-            .filter((p) => p.dist <= 20)
-            .sort((a, b) => a.dist - b.dist)
-            .slice(0, 12);
-        try {
-            const data = await overpassQuery(buildAroundQuery([{
-                lat: dest.lat, lon: dest.lon, radius: 15000, filters: spec.filters, limit: 80
-            }]));
-            venueList = finish(normalizeElements(data));
-            if (!venueList.length) throw new Error('empty');
-        } catch (e) {
-            // Nominatim fallback, term by term (cached, ~1 req/sec queue).
+        venuesLoaded = true;
+        eventsKey = eventsDestKey();
+        const seq = ++venuesSeq;
+        const key = eventsKey;
+        const stale = () => seq !== venuesSeq || eventsDestKey() !== key;
+        const cacheKey = `${dest.lat.toFixed(2)},${dest.lon.toFixed(2)}|${eventCat}`;
+        const finish = (list) => balanceVenues(dedupeVenues(dedupePlaces(list)
+            .map((p) => Object.assign({}, p, { dist: haversineDistance(dest.lat, dest.lon, p.lat, p.lon) }))
+            .filter((p) => p.dist <= 20)), 12);
+        if (venueCache.has(cacheKey)) {
+            venueList = venueCache.get(cacheKey);
+        } else {
+            setBlock('venues-results', `<div class="craving-msg"><span class="spinner"></span> Finding ${esc(spec.label)} near ${esc(dest.name)}…</div>`);
+            let list = null;
             try {
-                const fb = await searchPlacesNearTerms(spec.terms, dest, 15000, 25);
-                venueList = finish(fb);
-                if (!venueList.length) throw e;
-            } catch (e2) {
-                setBlock('venues-results', '<div class="craving-msg">The map servers are busy right now. Please try again in a moment, or use the search links above.</div>');
-                return;
+                const data = await overpassQuery(buildAroundQuery([{
+                    lat: dest.lat, lon: dest.lon, radius: 15000, filters: spec.filters, limit: 80
+                }]));
+                list = finish(normalizeElements(data));
+                if (!list.length) throw new Error('empty');
+            } catch (e) {
+                // Nominatim fallback, term by term (cached, ~1 req/sec queue).
+                try {
+                    const fb = await searchPlacesNearTerms(spec.terms, dest, 15000, 25);
+                    list = finish(fb);
+                    if (!list.length) throw e;
+                } catch (e2) {
+                    if (stale()) return;
+                    setBlock('venues-results', '<div class="craving-msg">The map servers are busy right now. Please try again in a moment, or use the search links above.</div>');
+                    return;
+                }
             }
+            if (stale()) return; // destination changed mid-flight
+            venueList = list;
+            venueCache.set(cacheKey, list);
         }
         if (!venueList.length) {
             setBlock('venues-results', `<div class="craving-msg">No ${esc(spec.label)} found nearby in the map data. That doesn't mean nothing is on — try the date-aware search links above.</div>`);
@@ -2128,7 +2237,7 @@
             extrasSig = anchorsSig();
             saveExtras(); renderExtras(); refreshEventsCard();
         },
-        getTripStart: () => tripStartISO, destInfo, findVenues, findFestivals,
+        getTripStart: () => tripStartISO, destInfo, findVenues, findFestivals, dedupeVenues, balanceVenues, venueType,
         setTripStart: (iso) => { tripStartISO = iso; refreshEventsCard(); }, refreshEventsCard
     };
 })();

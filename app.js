@@ -1052,6 +1052,7 @@ function adjustDays(delta) {
 
     // Add animation
     saveTripState();
+    notifyRouteChanged(); // events dates/range depend on day count
     display.style.transform = 'scale(1.2)';
     setTimeout(() => {
         display.style.transform = 'scale(1)';

@@ -173,6 +173,29 @@
         return close(ea.last, eb.last);
     }
 
+    // Destination for group search/share. Prefer explicit destination;
+    // otherwise the last stop only when there are 2+ stops (a lone stop is
+    // the origin, not a destination yet). Destination-only trips carry an
+    // explicit destination, so they still resolve.
+    function resolveDestination(trip) {
+        if (!trip) return null;
+        const valid = (x) => x && Number.isFinite(Number(x.lat)) && Number.isFinite(Number(x.lon));
+        if (valid(trip.destination)) return slimPlace(trip.destination);
+        const stops = Array.isArray(trip.stops) ? trip.stops.filter(valid) : [];
+        return stops.length >= 2 ? slimPlace(stops[stops.length - 1]) : null;
+    }
+    // Fallback if app.js/planner.js are an older cached copy without the
+    // VoyageTrip/VoyagePlanner group surface (mixed-cache deploy): the trip
+    // is still saved to localStorage on every selection, fresh or restored.
+    // A cleared trip saves empty stops, so this never resurrects one.
+    function savedTripFallback() {
+        try {
+            const saved = JSON.parse(localStorage.getItem('voyage.trip.v1'));
+            if (saved && (resolveDestination(saved) || (saved.stops || []).length)) return saved;
+        } catch (e) { /* ignore */ }
+        return null;
+    }
+
     // ------------------------------------------------------------------
     // State
     // ------------------------------------------------------------------
@@ -208,9 +231,14 @@
 
     function snapshotBundle() {
         const planner = window.VoyagePlanner || {};
+        let trip = {};
+        try { trip = window.VoyageTrip ? window.VoyageTrip.snapshot() : {}; } catch (e) { trip = {}; }
+        if (!resolveDestination(trip) && !(trip.stops || []).length) {
+            trip = savedTripFallback() || trip;
+        }
         return slimBundle({
             by: myName,
-            t: window.VoyageTrip ? window.VoyageTrip.snapshot() : {},
+            t: trip,
             s: planner.getTripStart ? planner.getTripStart() : null,
             x: planner.getExtras ? planner.getExtras() : [],
             w: wishlist
@@ -219,7 +247,7 @@
 
     async function buildShareUrl() {
         const bundle = snapshotBundle();
-        if (!bundle.t.destination && !bundle.t.stops.length) {
+        if (!resolveDestination(bundle.t)) {
             throw new Error('Pick a destination first, then share the trip.');
         }
         const encoded = await encodePayload(bundle);
@@ -275,7 +303,11 @@
         const box = $('group-search-results');
         if (term.length < 2) { if (box) box.innerHTML = '<div class="craving-msg">Type at least 2 letters.</div>'; return; }
         const planner = window.VoyagePlanner || {};
-        const dest = planner.destInfo ? planner.destInfo() : null;
+        // Resolve from the trip snapshot first (works immediately after a
+        // fresh selection, and even with older cached app/planner code);
+        // planner.destInfo is only a secondary source.
+        const dest = resolveDestination(snapshotBundle().t)
+            || (planner.destInfo ? planner.destInfo() : null);
         if (!dest) { if (box) box.innerHTML = '<div class="craving-msg">Choose a destination first, then search places there.</div>'; return; }
         if (box) box.innerHTML = '<div class="craving-msg"><span class="spinner"></span> Searching real places…</div>';
         try {
@@ -404,7 +436,7 @@
         $('group-whatsapp').addEventListener('click', async () => {
             try {
                 const url = await buildShareUrl();
-                const dest = snapshotBundle().t.destination;
+                const dest = resolveDestination(snapshotBundle().t);
                 const text = `👥 Plan our trip${dest ? ' to ' + dest.name : ''} with me on Voyage! Add your must-dos and send the link back: ${url}`;
                 window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, '_blank', 'noopener');
             } catch (e) { status(e.message); }
@@ -482,7 +514,7 @@
     };
     window.VoyageGroup = {
         encodePayload, decodePayload, mergeWishlist, toggleVote, wishlistKey,
-        sanitizeWish, slimBundle, sameTrip, snapshotBundle, buildShareUrl,
+        sanitizeWish, slimBundle, sameTrip, resolveDestination, snapshotBundle, buildShareUrl,
         getWishlist: () => wishlist
     };
 
