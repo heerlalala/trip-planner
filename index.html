@@ -51,6 +51,7 @@
       </header>
 
       <div class="sidebar-content">
+        <div class="shared-banner" id="shared-banner" style="display:none" aria-live="polite"></div>
         <!-- Search Destination -->
         <div class="glass-card route-card">
           <div class="glass-card-header">
@@ -268,6 +269,38 @@
           <span>✨</span> Explore Places
         </button>
 
+        <!-- Plan with friends -->
+        <div class="glass-card group-card" id="group-card">
+          <div class="glass-card-header">
+            <div class="icon">👥</div>
+            <h3>Plan with friends</h3>
+          </div>
+          <p class="events-intro">Share this trip as a link. Friends can add their must-dos and heart ideas, then send the updated link back — no account needed. Anyone with the link can see the trip, so share it only with your people.</p>
+          <label class="group-name-label">Your name
+            <input type="text" id="group-name" maxlength="30" placeholder="e.g. Heer" autocomplete="name">
+          </label>
+          <div class="group-share-row">
+            <button type="button" class="craving-go" id="group-copy">🔗 Copy share link</button>
+            <button type="button" class="craving-go group-wa" id="group-whatsapp">💬 WhatsApp</button>
+            <button type="button" class="craving-go" id="group-native" style="display:none">📤 Share…</button>
+          </div>
+          <div class="events-status" id="group-status" aria-live="polite"></div>
+          <div class="events-block">
+            <div class="events-block-title">Group wishlist — what does everyone want to cover?</div>
+            <div class="group-priority" role="group" aria-label="Priority">
+              <button type="button" class="craving-chip active" data-group-priority="must">⭐ Must-do</button>
+              <button type="button" class="craving-chip" data-group-priority="nice">💡 Nice-to-have</button>
+            </div>
+            <div class="craving-search">
+              <input type="text" id="group-search-input" maxlength="60" placeholder="Search a place, or type an idea: ice cream!" aria-label="Search a place or type a wishlist idea">
+              <button type="button" id="group-search-go" class="craving-go">Search</button>
+            </div>
+            <button type="button" class="craving-link" id="group-add-idea">➕ Add as an idea (no place search)</button>
+            <div class="events-results" id="group-search-results" aria-live="polite"></div>
+            <div class="events-results" id="group-wishlist" aria-live="polite"></div>
+          </div>
+        </div>
+
         <!-- Craving finder -->
         <div class="glass-card craving-card" id="craving-card">
           <div class="glass-card-header">
@@ -302,10 +335,20 @@
         <div class="glass-card events-card" id="events-card">
           <div class="glass-card-header">
             <div class="icon">🎫</div>
-            <h3>Events &amp; your own stops</h3>
+            <h3>Happening on your dates</h3>
           </div>
           <p class="events-intro" id="events-intro">Choose a destination and we’ll help you find concerts, exhibitions and festivals on your dates.</p>
           <label class="events-dates">Trip starts <input type="date" id="events-start"></label>
+          <div class="events-cats" id="events-cats" role="group" aria-label="Event categories">
+            <button type="button" class="craving-chip active" data-ev-cat="all">✨ All</button>
+            <button type="button" class="craving-chip" data-ev-cat="concerts">🎵 Concerts</button>
+            <button type="button" class="craving-chip" data-ev-cat="art">🎨 Art</button>
+            <button type="button" class="craving-chip" data-ev-cat="theatre">🎭 Theatre</button>
+            <button type="button" class="craving-chip" data-ev-cat="festivals">🎪 Festivals</button>
+            <button type="button" class="craving-chip" data-ev-cat="food">🍴 Food</button>
+            <button type="button" class="craving-chip" data-ev-cat="sports">⚽ Sports</button>
+          </div>
+          <p class="ev-foot">Honest sources: festival listings come from Wikidata, venues are real places from OpenStreetMap, and the chips below are date-aware <em>search links</em> (not listings) — always check dates and tickets before you go.</p>
           <div class="events-links" id="events-links"></div>
 
           <div class="events-block">
@@ -315,7 +358,7 @@
           </div>
 
           <div class="events-block">
-            <div class="events-block-title">Concert halls, theatres &amp; galleries</div>
+            <div class="events-block-title">Real venues near the centre — see what’s on there</div>
             <button type="button" class="craving-go events-btn" id="venues-find">🎭 Show venues near the centre</button>
             <div class="events-results" id="venues-results" aria-live="polite"></div>
           </div>
@@ -450,6 +493,7 @@
   <!-- App Script -->
   <script src="app.js" defer></script>
   <script src="planner.js" defer></script>
+  <script src="group.js" defer></script>
 </body>
 
 </html>

@@ -317,7 +317,7 @@ function initMap() {
 
     // Try to get user's location (only when there is no saved trip to restore)
     let hasSavedTrip = false;
-    try { hasSavedTrip = !!localStorage.getItem(TRIP_STORAGE_KEY); } catch (e) { /* ignore */ }
+    try { hasSavedTrip = !!localStorage.getItem(TRIP_STORAGE_KEY) || /(?:^#|&)trip=/.test(location.hash || ''); } catch (e) { /* ignore */ }
     if (!hasSavedTrip && navigator.geolocation) {
         navigator.geolocation.getCurrentPosition(
             (position) => {
@@ -646,18 +646,16 @@ function notifyRouteChanged() {
     }
 }
 
-function saveTripState() {
-    if (restoringTrip) return;
+function collectTripData() {
     syncStopNames();
-    try {
-        const stops = state.route.stops.map((s, i, arr) => ({
+    const stops = state.route.stops.map((s, i, arr) => ({
             lat: s.lat, lon: s.lon,
             name: (!isGenericStopName(s.name) ? s.name : null)
                 || (i === 0 && state.currentOrigin && state.currentOrigin.name)
                 || (i === arr.length - 1 && arr.length > 1 && state.currentDestination && state.currentDestination.name)
                 || 'Stop'
         }));
-        const data = {
+    return {
             stops,
             origin: state.currentOrigin
                 ? { ...state.currentOrigin, name: (stops[0] && !isGenericStopName(stops[0].name) && stops[0].name) || state.currentOrigin.name }
@@ -670,14 +668,19 @@ function saveTripState() {
             budgetUnlimited: !Number.isFinite(state.trip.budget),
             styles: Array.from(state.selectedStyles),
             categories: Array.from(state.selectedCategories)
-        };
-        localStorage.setItem(TRIP_STORAGE_KEY, JSON.stringify(data));
+    };
+}
+
+function saveTripState() {
+    if (restoringTrip) return;
+    try {
+        localStorage.setItem(TRIP_STORAGE_KEY, JSON.stringify(collectTripData()));
     } catch (e) { /* storage unavailable */ }
 }
 
-function restoreTripState() {
-    let data = null;
-    try { data = JSON.parse(localStorage.getItem(TRIP_STORAGE_KEY)); } catch (e) { /* ignore */ }
+function restoreTripState(dataOverride) {
+    let data = dataOverride || null;
+    if (!data) { try { data = JSON.parse(localStorage.getItem(TRIP_STORAGE_KEY)); } catch (e) { /* ignore */ } }
     if (!data || typeof data !== 'object') return;
     restoringTrip = true;
     try {
@@ -745,6 +748,7 @@ function clearTrip() {
     const ic = document.getElementById('itinerary-content'); if (ic) ic.innerHTML = '';
     if (window.clearVoyageExtras) window.clearVoyageExtras();
     if (window.clearVoyagePlan) window.clearVoyagePlan();
+    if (window.clearVoyageGroup) window.clearVoyageGroup();
     prefetchKey = '';
     updateStopsList();
 }
@@ -2854,3 +2858,27 @@ const debouncedRenderCosts = debounce(() => renderTravelCostsAndAIAdvice(), 150)
 
 // Make removeStop available globally for onclick handlers
 window.removeStop = removeStop;
+
+// Public surface for group sharing (group.js): snapshot / apply a whole trip.
+function applyTripData(data) {
+    if (!data || typeof data !== 'object') return false;
+    state.route.stops.forEach(s => { if (s.marker && state.map) state.map.removeLayer(s.marker); });
+    state.route.stops = []; state.markers.stops = [];
+    if (state.route.polyline) { state.map.removeLayer(state.route.polyline); state.route.polyline = null; }
+    state.route.actualDistance = null; state.route.actualDuration = null;
+    state.currentOrigin = null; state.currentDestination = null;
+    clearPOIMarkers();
+    document.getElementById('origin-search').value = '';
+    document.getElementById('destination-search').value = '';
+    prefetchKey = '';
+    restoreTripState(data);
+    saveTripState();
+    updateStopsList();
+    notifyRouteChanged();
+    return true;
+}
+window.VoyageTrip = {
+    snapshot: collectTripData,
+    apply: applyTripData,
+    hasTrip: () => state.route.stops.length > 0 || !!state.currentDestination
+};

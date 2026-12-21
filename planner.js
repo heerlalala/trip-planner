@@ -1722,60 +1722,79 @@
         <div class="ev-name">🎪 ${esc(ev.name)}</div>
         <div class="ev-sub">${esc(fmtDateRange(ev.startISO, ev.endISO))}${ev.place ? ' · ' + esc(ev.place) : ''}</div></div>
         <div class="ev-actions"><a href="${esc(ev.site || 'https://www.wikidata.org/wiki/' + ev.id)}" target="_blank" rel="noopener noreferrer" title="More info">ℹ️</a>
-        <button type="button" data-ev-add="${i}">➕ Add</button></div></div>`).join('') +
+        <button type="button" data-ev-add="${i}">➕ Add to itinerary</button></div></div>`).join('') +
             '<div class="ev-foot">Source: Wikidata (community-edited, may be incomplete). Check dates and tickets before you go.</div>');
     }
 
     // ---- venues: theatres, concert halls, galleries, stadiums (OpenStreetMap) ----
     const VENUE_FILTERS = [
-        ['amenity', /^(theatre|arts_centre|events_venue|concert_hall)$/],
+        ['amenity', /^(theatre|arts_centre|events_venue|concert_hall|music_venue)$/],
         ['tourism', /^(gallery|museum)$/],
-        ['leisure', /^stadium$/]
+        ['leisure', /^(stadium|sports_centre)$/]
     ];
+    // Category chips -> real OSM venue filters + Nominatim fallback terms.
+    // 'festivals' uses Wikidata listings; 'food' is search-links only (no
+    // honest no-key food-event listings exist), so it shows venues to eat
+    // near plus the date-aware links above.
+    const EVENT_CATS = {
+        all: { filters: VENUE_FILTERS, terms: ['theatre', 'art gallery', 'museum', 'stadium'], label: 'venues' },
+        concerts: { filters: [['amenity', /^(concert_hall|events_venue|music_venue|theatre|arts_centre)$/]], terms: ['concert hall', 'theatre'], label: 'concert venues' },
+        art: { filters: [['tourism', /^(gallery|museum)$/], ['amenity', /^arts_centre$/]], terms: ['art gallery', 'museum'], label: 'galleries & museums' },
+        theatre: { filters: [['amenity', /^(theatre|arts_centre)$/]], terms: ['theatre'], label: 'theatres' },
+        sports: { filters: [['leisure', /^(stadium|sports_centre)$/]], terms: ['stadium'], label: 'stadiums' },
+        food: { filters: [['amenity', /^(marketplace|food_court)$/]], terms: ['food court', 'market'], label: 'food spots' }
+    };
+    let eventCat = 'all';
 
     function venueType(tags) {
         if (tags.amenity === 'theatre') return '🎭 Theatre';
         if (tags.amenity === 'arts_centre') return '🎨 Arts centre';
-        if (tags.amenity === 'events_venue' || tags.amenity === 'concert_hall') return '🎵 Venue';
+        if (['events_venue', 'concert_hall', 'music_venue'].includes(tags.amenity)) return '🎵 Venue';
         if (tags.tourism === 'gallery') return '🖼️ Gallery';
         if (tags.tourism === 'museum') return '🏛️ Museum';
-        if (tags.leisure === 'stadium') return '🏟️ Stadium';
+        if (tags.leisure === 'stadium' || tags.leisure === 'sports_centre') return '🏟️ Stadium';
+        if (tags.amenity === 'marketplace' || tags.amenity === 'food_court') return '🍴 Food spot';
         return '📍 Venue';
     }
 
-    async function findVenues() {
+    async function findVenues(cat) {
+        if (cat && EVENT_CATS[cat]) eventCat = cat;
+        const spec = EVENT_CATS[eventCat] || EVENT_CATS.all;
         const dest = destInfo();
         if (!dest) { setBlock('venues-results', '<div class="craving-msg">Choose a destination first.</div>'); return; }
-        setBlock('venues-results', '<div class="craving-msg"><span class="spinner"></span> Finding venues…</div>');
+        setBlock('venues-results', `<div class="craving-msg"><span class="spinner"></span> Finding ${esc(spec.label)} near ${esc(dest.name)}…</div>`);
+        const finish = (list) => dedupePlaces(list)
+            .map((p) => Object.assign(p, { dist: haversineDistance(dest.lat, dest.lon, p.lat, p.lon) }))
+            .filter((p) => p.dist <= 20)
+            .sort((a, b) => a.dist - b.dist)
+            .slice(0, 12);
         try {
             const data = await overpassQuery(buildAroundQuery([{
-                lat: dest.lat, lon: dest.lon, radius: 15000, filters: VENUE_FILTERS, limit: 80
+                lat: dest.lat, lon: dest.lon, radius: 15000, filters: spec.filters, limit: 80
             }]));
-            venueList = dedupePlaces(normalizeElements(data))
-                .map((p) => Object.assign(p, { dist: haversineDistance(dest.lat, dest.lon, p.lat, p.lon) }))
-                .sort((a, b) => a.dist - b.dist)
-                .slice(0, 12);
+            venueList = finish(normalizeElements(data));
+            if (!venueList.length) throw new Error('empty');
         } catch (e) {
+            // Nominatim fallback, term by term (cached, ~1 req/sec queue).
             try {
-                const fb = await searchPlacesNear('museum', dest, 15000, 25, { tourism: 'museum' });
-                venueList = fb.map((p) => Object.assign(p, { dist: haversineDistance(dest.lat, dest.lon, p.lat, p.lon) }))
-                    .sort((a, b) => a.dist - b.dist).slice(0, 12);
+                const fb = await searchPlacesNearTerms(spec.terms, dest, 15000, 25);
+                venueList = finish(fb);
                 if (!venueList.length) throw e;
             } catch (e2) {
-                setBlock('venues-results', '<div class="craving-msg">The map servers are busy right now. Please try again in a moment.</div>');
+                setBlock('venues-results', '<div class="craving-msg">The map servers are busy right now. Please try again in a moment, or use the search links above.</div>');
                 return;
             }
         }
         if (!venueList.length) {
-            setBlock('venues-results', '<div class="craving-msg">No venues found nearby in the map data.</div>');
+            setBlock('venues-results', `<div class="craving-msg">No ${esc(spec.label)} found nearby in the map data. That doesn't mean nothing is on — try the date-aware search links above.</div>`);
             return;
         }
         const range = tripRangeText();
         setBlock('venues-results', venueList.map((v, i) => `<div class="ev-row"><div class="ev-main">
         <div class="ev-name">${esc(v.name)}</div>
         <div class="ev-sub">${esc(venueType(v.tags))} · ${fmtDist(v.dist)} from centre</div></div>
-        <div class="ev-actions"><a href="https://www.google.com/search?q=${encodeURIComponent(`${v.name} ${dest.name} events ${range}`)}" target="_blank" rel="noopener noreferrer" title="See what’s on">🔎 What’s on</a>
-        <button type="button" data-venue-add="${i}">➕ Visit</button></div></div>`).join(''));
+        <div class="ev-actions"><a href="https://www.google.com/search?q=${encodeURIComponent(`${v.name} ${dest.name} events ${range}`)}" target="_blank" rel="noopener noreferrer" title="Date-aware search link (not a listing)">🔎 What’s on</a>
+        <button type="button" data-venue-add="${i}">➕ Add to itinerary</button></div></div>`).join(''));
     }
 
     // ---- search for any specific restaurant / place by name (OpenStreetMap Nominatim) ----
@@ -2004,6 +2023,13 @@
         const btn = e.target.closest('button');
         if (!btn) return;
         const ds = btn.dataset;
+        if (ds.evCat) {
+            document.querySelectorAll('#events-cats .craving-chip').forEach((el) =>
+                el.classList.toggle('active', el === btn));
+            if (ds.evCat === 'festivals') { findFestivals(); return; }
+            findVenues(ds.evCat);
+            return;
+        }
         if (ds.evAdd != null) {
             const ev = evList[Number(ds.evAdd)];
             openAddDialog({
@@ -2095,6 +2121,14 @@
         runPlan, startPlanning, swapItem, removeItem, planAsText, filtersForTerm, fmtClock, fmtDur,
         getPlan: () => plan, setDraft: (d) => { draft = d; },
         addExtra, openAddDialog, insertExtra, fetchWikidataEvents, searchPlaceByName, getExtras: () => extras,
+        setExtras: (list, startISO) => {
+            extras = Array.isArray(list) ? list.slice(0, 40) : [];
+            if (startISO) tripStartISO = startISO;
+            extraSeq = extras.reduce((m, x) => Math.max(m, x.uid || 0), 0);
+            extrasSig = anchorsSig();
+            saveExtras(); renderExtras(); refreshEventsCard();
+        },
+        getTripStart: () => tripStartISO, destInfo, findVenues, findFestivals,
         setTripStart: (iso) => { tripStartISO = iso; refreshEventsCard(); }, refreshEventsCard
     };
 })();

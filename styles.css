@@ -3024,3 +3024,28 @@ h4 {
     max-height: 260px;
     box-shadow: 0 4px 16px rgba(0, 0, 0, 0.45);
 }
+
+/* ---- Group planning + happening on your dates ---- */
+.shared-banner {
+    margin-bottom: var(--space-md); padding: 12px 14px; border-radius: var(--border-radius-sm);
+    background: rgba(99, 102, 241, 0.22); border: 1px solid rgba(129, 140, 248, 0.55);
+    color: var(--text-primary); font-size: 0.85rem; line-height: 1.5; overflow-wrap: anywhere;
+}
+.group-name-label { display: flex; flex-direction: column; gap: 6px; font-size: 0.78rem; color: var(--text-secondary); margin-bottom: var(--space-sm); }
+.group-name-label input {
+    padding: 10px 12px; background: var(--bg-elevated); border: 1px solid transparent;
+    border-radius: var(--border-radius-sm); color: var(--text-primary); font-family: inherit; font-size: 0.9rem;
+    min-width: 0; max-width: 100%; box-sizing: border-box;
+}
+.group-share-row { display: flex; flex-wrap: wrap; gap: var(--space-xs); }
+.group-share-row .craving-go { flex: 1 1 130px; padding: 10px 12px; min-height: 44px; }
+.group-wa { background: rgba(37, 211, 102, 0.25) !important; }
+.group-priority, .events-cats { display: flex; flex-wrap: wrap; gap: var(--space-xs); margin-bottom: var(--space-sm); }
+.group-wish-row .ev-actions { flex-wrap: wrap; justify-content: flex-end; }
+.group-wish-row .ev-actions button { min-height: 36px; }
+.events-cats .craving-chip, .group-priority .craving-chip { max-width: 100%; }
+@media (max-width: 768px) {
+    .group-wish-row { flex-wrap: wrap; }
+    .group-wish-row .ev-actions { justify-content: flex-start; }
+    .group-share-row .craving-go { flex-basis: 100%; }
+}
