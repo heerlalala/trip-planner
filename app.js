@@ -517,6 +517,14 @@ function initEventListeners() {
             } catch (e) { if (e.name !== 'AbortError') console.error('Stop search error:', e); }
         }, CONFIG.search.debounceMs);
         stopInput.addEventListener('input', runStopSearch);
+        // Suggestions are in-flow (they expand the card), so always collapse
+        // them again on outside click / Escape, not just on selection.
+        document.addEventListener('click', (e) => {
+            if (!e.target.closest('.stop-search')) stopResults.style.display = 'none';
+        });
+        stopInput.addEventListener('keydown', (e) => {
+            if (e.key === 'Escape') stopResults.style.display = 'none';
+        });
     }
     const clearTripBtn = document.getElementById('clear-trip-btn');
     if (clearTripBtn) clearTripBtn.addEventListener('click', clearTrip);
@@ -924,6 +932,16 @@ function hideSearchResults(type = 'destination') {
     document.getElementById(containerId).style.display = 'none';
 }
 
+// Once both ends of the trip are set, frame the whole A-B route instead of
+// staying zoomed on whichever city was picked last. Only called from a fresh
+// origin/destination selection, so it never fights later user pan/zoom.
+function fitRouteBoundsIfComplete() {
+    if (!state.currentOrigin || !state.currentDestination || state.route.stops.length < 2) return false;
+    const b = L.latLngBounds(state.route.stops.map(s => [s.lat, s.lon]));
+    state.map.fitBounds(b.pad(0.15));
+    return true;
+}
+
 function selectLocation(result, type = 'destination', shouldFly = true) {
     const lat = parseFloat(result.lat);
     const lon = parseFloat(result.lon);
@@ -945,8 +963,8 @@ function selectLocation(result, type = 'destination', shouldFly = true) {
         }
 
         updateStopsList(); // names show immediately on selection
-        // Pan to show the origin
-        if (shouldFly) {
+        // Frame the full route if destination is already set, else pan to origin
+        if (shouldFly && !fitRouteBoundsIfComplete()) {
             state.map.flyTo([lat, lon], 13, { duration: 1.5 });
         }
     } else {
@@ -967,8 +985,8 @@ function selectLocation(result, type = 'destination', shouldFly = true) {
         }
 
         updateStopsList(); // names show immediately on selection
-        // Pan to location
-        if (shouldFly) {
+        // Frame the full route if origin is already set, else pan to destination
+        if (shouldFly && !fitRouteBoundsIfComplete()) {
             state.map.flyTo([lat, lon], 13, { duration: 1.5 });
         }
         // Warm the place cache now so Explore feels instant later
