@@ -7,8 +7,10 @@ const CONFIG = {
     map: {
         defaultCenter: [20.5937, 78.9629], // India center
         defaultZoom: 5,
-        tileLayer: 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
-        attribution: '&copy; <a href="https://openstreetmap.org">OpenStreetMap</a>'
+        // CARTO Voyager basemap: all a-d subdomains serve tiles. The OSM tile
+        // host has no 'd' subdomain, so requesting it left black checkerboard holes.
+        tileLayer: 'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png',
+        attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions">CARTO</a>'
     },
     search: {
         debounceMs: 700,  // Restored to 700ms to comply with Nominatim usage policy and prevent IP blocks
@@ -273,11 +275,20 @@ function initMap() {
     // Create tile layers
     state.streetLayer = L.tileLayer(CONFIG.map.tileLayer, {
         attribution: CONFIG.map.attribution,
-        maxZoom: 19,
+        maxZoom: 20,
         subdomains: 'abcd',
-        keepBuffer: 4,
+        keepBuffer: 2,
         updateWhenZooming: false,
-        updateWhenIdle: true
+        updateWhenIdle: false
+    });
+    // Retry a failed tile once (cache-busted) instead of leaving a hole
+    state.streetLayer.on('tileerror', (e) => {
+        const img = e.tile;
+        if (img && !img.dataset.retried) {
+            img.dataset.retried = '1';
+            const src = img.src;
+            setTimeout(() => { img.src = src + (src.includes('?') ? '&' : '?') + 'retry=1'; }, 600);
+        }
     });
 
     // Satellite layer (using ESRI World Imagery - free for non-commercial use)
@@ -460,6 +471,43 @@ function initEventListeners() {
 
     // Add stop button
     document.getElementById('add-stop-btn').addEventListener('click', enableAddStopMode);
+    // Add a stop by name (e.g. type "Ajmer" instead of clicking near it)
+    const stopInput = document.getElementById('stop-search-input');
+    const stopResults = document.getElementById('stop-search-results');
+    if (stopInput && stopResults) {
+        let stopSearchSeq = 0;
+        const runStopSearch = debounce(async () => {
+            const q = stopInput.value.trim();
+            const seq = ++stopSearchSeq;
+            if (q.length < 3) { stopResults.style.display = 'none'; return; }
+            try {
+                const results = await geocode(q, 'stop');
+                if (seq !== stopSearchSeq) return;
+                if (!results.length) {
+                    stopResults.innerHTML = '<div class="search-result-item">No results found</div>';
+                } else {
+                    stopResults.innerHTML = results.map((r, i) => `
+                    <div class="search-result-item" data-stop-index="${i}">
+                      <span class="search-result-icon">🛑</span>
+                      <div class="search-result-info">
+                        <div class="search-result-name">${escapeHTML(r.display_name.split(',')[0])}</div>
+                        <div class="search-result-address">${escapeHTML(r.display_name)}</div>
+                      </div>
+                    </div>`).join('');
+                    stopResults.querySelectorAll('[data-stop-index]').forEach(item => {
+                        item.addEventListener('click', () => {
+                            const r = results[Number(item.dataset.stopIndex)];
+                            addStop(parseFloat(r.lat), parseFloat(r.lon), r.display_name.split(',')[0], 'stop');
+                            stopInput.value = '';
+                            stopResults.style.display = 'none';
+                        });
+                    });
+                }
+                stopResults.style.display = 'block';
+            } catch (e) { if (e.name !== 'AbortError') console.error('Stop search error:', e); }
+        }, CONFIG.search.debounceMs);
+        stopInput.addEventListener('input', runStopSearch);
+    }
     const clearTripBtn = document.getElementById('clear-trip-btn');
     if (clearTripBtn) clearTripBtn.addEventListener('click', clearTrip);
 
@@ -540,8 +588,13 @@ let restoringTrip = false;
 function saveTripState() {
     if (restoringTrip) return;
     try {
+        const stops = state.route.stops.map((s, i, arr) => ({
+            lat: s.lat, lon: s.lon,
+            name: s.name || (i === 0 && state.currentOrigin && state.currentOrigin.name)
+                || (i === arr.length - 1 && state.currentDestination && state.currentDestination.name) || 'Stop'
+        }));
         const data = {
-            stops: state.route.stops.map(s => ({ lat: s.lat, lon: s.lon, name: s.name })),
+            stops,
             origin: state.currentOrigin, destination: state.currentDestination,
             days: state.trip.days,
             budget: Number.isFinite(state.trip.budget) ? state.trip.budget : null,
@@ -585,11 +638,22 @@ function restoreTripState() {
         if (state.currentOrigin) document.getElementById('origin-search').value = state.currentOrigin.name || '';
         if (state.currentDestination) document.getElementById('destination-search').value = state.currentDestination.name || '';
         const stops = Array.isArray(data.stops) ? data.stops.filter(s => Number.isFinite(s.lat) && Number.isFinite(s.lon)) : [];
-        stops.forEach((s, i) => addStop(s.lat, s.lon, s.name || 'Stop', i === 0 ? 'start' : i === stops.length - 1 ? 'end' : 'stop', true));
+        stops.forEach((s, i) => {
+            const fallbackName = i === 0 && state.currentOrigin ? state.currentOrigin.name
+                : i === stops.length - 1 && state.currentDestination ? state.currentDestination.name : 'Stop';
+            addStop(s.lat, s.lon, s.name || fallbackName, i === 0 ? 'start' : i === stops.length - 1 ? 'end' : 'stop', true);
+        });
         if (stops.length) {
-            const b = L.latLngBounds(stops.map(s => [s.lat, s.lon]));
-            state.map.fitBounds(b.pad(0.15));
+            const fitRoute = () => {
+                if (!state.map) return;
+                state.map.invalidateSize();
+                const b = L.latLngBounds(stops.map(s => [s.lat, s.lon]));
+                state.map.fitBounds(b.pad(0.15), { animate: false });
+            };
+            requestAnimationFrame(fitRoute);
+            setTimeout(fitRoute, 350);
         }
+        if (state.currentDestination) prefetchDestinationPlaces(state.currentDestination);
     } catch (e) { console.warn('Could not restore saved trip', e); }
     restoringTrip = false;
     updateStopsList();
@@ -611,6 +675,8 @@ function clearTrip() {
     const tp = document.getElementById('trip-plan'); if (tp) tp.innerHTML = '';
     const ic = document.getElementById('itinerary-content'); if (ic) ic.innerHTML = '';
     if (window.clearVoyageExtras) window.clearVoyageExtras();
+    if (window.clearVoyagePlan) window.clearVoyagePlan();
+    prefetchKey = '';
     updateStopsList();
 }
 
@@ -845,6 +911,8 @@ function selectLocation(result, type = 'destination', shouldFly = true) {
         if (shouldFly) {
             state.map.flyTo([lat, lon], 13, { duration: 1.5 });
         }
+        // Warm the place cache now so Explore feels instant later
+        prefetchDestinationPlaces(state.currentDestination);
     }
 }
 
@@ -944,11 +1012,15 @@ function handleMapClick(e) {
 
 async function reverseGeocode(lat, lon) {
     try {
+        // zoom=10 asks for city-level naming, so a click near Ajmer says
+        // "Ajmer" instead of whichever village is closest to the click.
         const response = await fetch(
-            `https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lon}`
+            `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lon}&zoom=10&addressdetails=1`
         );
         const result = await response.json();
-        return result.display_name?.split(',')[0] || 'Unknown location';
+        const a = result.address || {};
+        return a.city || a.town || a.municipality || a.county || a.state_district
+            || result.name || result.display_name?.split(',')[0] || 'Unknown location';
     } catch (error) {
         return 'Unknown location';
     }
@@ -1058,11 +1130,15 @@ function updateStopsList() {
         const label = String.fromCharCode(65 + index);
         const type = index === 0 ? 'start' : index === state.route.stops.length - 1 && state.route.stops.length > 1 ? 'end' : '';
 
+        const displayName = stop.name
+            || (index === 0 && state.currentOrigin && state.currentOrigin.name)
+            || (index === state.route.stops.length - 1 && state.currentDestination && state.currentDestination.name)
+            || 'Stop';
         return `
       <li class="stop-item" data-index="${index}">
         <div class="stop-marker ${type}">${label}</div>
         <div class="stop-info">
-          <div class="stop-name">${stop.name}</div>
+          <div class="stop-name">${escapeHTML(displayName)}</div>
           <div class="stop-details">Stop ${index + 1} of ${state.route.stops.length}</div>
         </div>
         <button class="stop-remove" onclick="removeStop(${index})">✕</button>
@@ -1163,6 +1239,9 @@ async function updateRoute() {
     const itineraryPanel = document.getElementById('itinerary-panel');
     if (itineraryPanel && itineraryPanel.style.display !== 'none') {
         renderTravelCostsAndAIAdvice();
+        // Keep the summary card in sync with Your Route (stops + real km)
+        const ic = document.getElementById('itinerary-content');
+        if (ic && ic.innerHTML && lastSearchPoints) generateItinerary(lastSearchPoints);
     }
 }
 
@@ -1180,7 +1259,7 @@ function disableAddStopMode() {
     document.body.style.cursor = '';
 
     const btn = document.getElementById('add-stop-btn');
-    btn.innerHTML = '<span>+</span> Add a stop';
+    btn.innerHTML = '<span>+</span> Add a stop on the map';
     btn.classList.remove('active');
 }
 
@@ -1219,6 +1298,7 @@ function showExploreError() {
 }
 
 let exploreToken = 0;
+let lastSearchPoints = null;
 let exploreRunning = false;
 async function explorePlaces() {
     if (exploreRunning) return;
@@ -1241,8 +1321,8 @@ async function explorePlacesInner(myToken) {
     btn.disabled = true;
     // Keep the user informed if the public map servers are slow
     const progressTimers = [
-        setTimeout(() => { btn.innerHTML = spinnerHTML + 'Still searching...'; }, 4000),
-        setTimeout(() => { btn.innerHTML = spinnerHTML + 'Trying a faster server...'; }, 8000)
+        setTimeout(() => { btn.innerHTML = spinnerHTML + 'Almost there...'; }, 2500),
+        setTimeout(() => { btn.innerHTML = spinnerHTML + 'Finding real places...'; }, 5000)
     ];
 
     // Clear existing POI markers and any old error card (never stack errors)
@@ -1301,6 +1381,7 @@ async function explorePlacesInner(myToken) {
 
 
         // Generate and display itinerary
+        lastSearchPoints = searchPoints;
         generateItinerary(searchPoints);
 
         // Render travel costs and AI advice
@@ -1387,10 +1468,14 @@ function fetchOverpass(query, servers, onError, options) {
         const again = getCachedOverpass(query);
         if (again) return again;
         const perServerMs = Math.min((options && options.timeoutMs) || 20000, 20000);
+        const deadline = Date.now() + ((options && options.deadlineMs) || perServerMs * servers.length);
+        const tryServers = servers.slice(0, (options && options.maxServers) || servers.length);
         let lastError = null;
-        for (const url of servers) {
+        for (const url of tryServers) {
+            const remaining = deadline - Date.now();
+            if (remaining <= 500) break;
             const controller = new AbortController();
-            const kill = setTimeout(() => controller.abort(), perServerMs);
+            const kill = setTimeout(() => controller.abort(), Math.min(perServerMs, remaining));
             try {
                 const response = await fetch(url, {
                     method: 'POST',
@@ -1420,14 +1505,71 @@ function fetchOverpass(query, servers, onError, options) {
 // real places instead of an error. Sequential + cached to respect the
 // Nominatim usage policy (max ~1 request/second).
 const nominatimCache = new Map();
-let nominatimQueue = Promise.resolve();
+const NOMINATIM_STORAGE_KEY = 'voyage.places.v2';
+const NOMINATIM_CACHE_TTL_MS = 12 * 60 * 60 * 1000; // places move slowly; hours are computed live from tags
 let lastNominatimAt = 0;
 
-function dedupePlaces(list) {
+// Priority scheduler: user searches jump ahead of background prefetch,
+// while still respecting Nominatim's ~1 request/second policy.
+const nominatimJobs = [];
+let nominatimRunning = false;
+function enqueueNominatim(run, priority) {
+    return new Promise((resolve, reject) => {
+        const job = { run, resolve, reject };
+        if (priority === 'low') nominatimJobs.push(job);
+        else {
+            const i = nominatimJobs.findIndex(j => j.low);
+            if (i === -1) nominatimJobs.push(job); else nominatimJobs.splice(i, 0, job);
+        }
+        if (priority === 'low') job.low = true;
+        pumpNominatim();
+    });
+}
+async function pumpNominatim() {
+    if (nominatimRunning) return;
+    const job = nominatimJobs.shift();
+    if (!job) return;
+    nominatimRunning = true;
+    try {
+        const wait = Math.max(0, 1050 - (Date.now() - lastNominatimAt));
+        if (wait) await new Promise(r => setTimeout(r, wait));
+        lastNominatimAt = Date.now();
+        job.resolve(await job.run());
+    } catch (e) { job.reject(e); }
+    nominatimRunning = false;
+    pumpNominatim();
+}
+
+function readPersistentPlaces() {
+    try { return JSON.parse(localStorage.getItem(NOMINATIM_STORAGE_KEY)) || {}; } catch (e) { return {}; }
+}
+function getCachedPlaces(cacheKey) {
+    if (nominatimCache.has(cacheKey)) return nominatimCache.get(cacheKey);
+    const entry = readPersistentPlaces()[hashString(cacheKey)];
+    if (entry && Date.now() - entry.t < NOMINATIM_CACHE_TTL_MS) {
+        nominatimCache.set(cacheKey, entry.d);
+        return entry.d;
+    }
+    return null;
+}
+function setCachedPlaces(cacheKey, places) {
+    nominatimCache.set(cacheKey, places);
+    try {
+        const store = readPersistentPlaces();
+        store[hashString(cacheKey)] = { t: Date.now(), d: places };
+        Object.entries(store).sort((a, b) => b[1].t - a[1].t).slice(24)
+            .forEach(([key]) => delete store[key]);
+        localStorage.setItem(NOMINATIM_STORAGE_KEY, JSON.stringify(store));
+    } catch (e) { /* quota: memory cache still works */ }
+}
+
+function dedupePlaces(list, opts) {
     const seen = new Set(); const out = [];
+    const uniqueNames = !!(opts && opts.uniqueNames);
     for (const p of list || []) {
         if (!p || !p.name || !Number.isFinite(p.lat) || !Number.isFinite(p.lon)) continue;
-        const key = `${String(p.name).trim().toLowerCase()}|${p.lat.toFixed(3)}|${p.lon.toFixed(3)}`;
+        const normName = String(p.name).trim().toLowerCase().replace(/\s+/g, ' ');
+        const key = uniqueNames ? `name|${normName}` : `${normName}|${p.lat.toFixed(3)}|${p.lon.toFixed(3)}`;
         const idKey = p.id ? String(p.id) : '';
         if (seen.has(key) || (idKey && seen.has(idKey))) continue;
         seen.add(key); if (idKey) seen.add(idKey);
@@ -1436,30 +1578,42 @@ function dedupePlaces(list) {
     return out;
 }
 
-function searchPlacesNear(term, center, radiusMeters, limit, forcedTags) {
+// Only real named venues count as places. Streets, areas and boundaries
+// (e.g. "Mirza Ismail Road" returned for an ice-cream search) are dropped.
+const VENUE_CLASSES = new Set(['amenity', 'tourism', 'leisure', 'shop', 'craft', 'historic', 'natural', 'man_made', 'office', 'healthcare']);
+function isRealVenue(it) {
+    if (!it) return false;
+    const cls = it.category || it.class; // Nominatim jsonv2 calls it "category"
+    if (!cls || !VENUE_CLASSES.has(cls)) return false;
+    if (!String(it.name || '').trim()) return false; // unnamed node would borrow its street's name
+    if (['road', 'street', 'residential', 'administrative'].includes(it.type)) return false;
+    return true;
+}
+
+function searchPlacesNear(term, center, radiusMeters, limit, forcedTags, opts) {
     const cacheKey = `${String(term).toLowerCase()}|${center.lat.toFixed(3)},${center.lon.toFixed(3)}|${radiusMeters}|${limit}`;
-    if (nominatimCache.has(cacheKey)) return Promise.resolve(nominatimCache.get(cacheKey));
+    const cached = getCachedPlaces(cacheKey);
+    if (cached) return Promise.resolve(cached);
     const run = async () => {
-        if (nominatimCache.has(cacheKey)) return nominatimCache.get(cacheKey);
-        const wait = Math.max(0, 1100 - (Date.now() - lastNominatimAt));
-        if (wait) await new Promise(r => setTimeout(r, wait));
-        lastNominatimAt = Date.now();
+        const again = getCachedPlaces(cacheKey);
+        if (again) return again;
         const dLat = radiusMeters / 111320;
         const dLon = radiusMeters / (111320 * Math.max(0.2, Math.cos(center.lat * Math.PI / 180)));
         const viewbox = `${center.lon - dLon},${center.lat + dLat},${center.lon + dLon},${center.lat - dLat}`;
         const url = `${CONFIG.search.nominatimUrl}?format=jsonv2&q=${encodeURIComponent(term)}&limit=${limit || 20}&viewbox=${viewbox}&bounded=1&extratags=1`;
-        const res = await fetch(url);
-        if (!res.ok) throw new Error(`Nominatim HTTP ${res.status}`);
-        const data = await res.json();
-        const places = dedupePlaces((Array.isArray(data) ? data : []).map(it => {
+        const ctrl = new AbortController();
+        const kill = setTimeout(() => ctrl.abort(), 8000);
+        let data;
+        try {
+            const res = await fetch(url, { signal: ctrl.signal });
+            if (!res.ok) throw new Error(`Nominatim HTTP ${res.status}`);
+            data = await res.json();
+        } finally { clearTimeout(kill); }
+        const places = dedupePlaces((Array.isArray(data) ? data : []).filter(isRealVenue).map(it => {
             const tags = Object.assign({}, it.extratags || {}, forcedTags || {});
             tags.name = it.name || String(it.display_name || '').split(',')[0].trim();
             if (it.type && !forcedTags) {
-                if (it.class === 'amenity') tags.amenity = it.type;
-                else if (it.class === 'tourism') tags.tourism = it.type;
-                else if (it.class === 'leisure') tags.leisure = it.type;
-                else if (it.class === 'shop') tags.shop = it.type;
-                else if (it.class === 'historic') tags.historic = it.type;
+                const cls = it.category || it.class; if (VENUE_CLASSES.has(cls)) tags[cls] = it.type;
             }
             return {
                 id: `${it.osm_type || 'n'}/${it.osm_id || tags.name}`,
@@ -1467,12 +1621,48 @@ function searchPlacesNear(term, center, radiusMeters, limit, forcedTags) {
                 name: tags.name, tags
             };
         }).filter(p => haversineDistance(center.lat, center.lon, p.lat, p.lon) * 1000 <= radiusMeters * 1.15));
-        nominatimCache.set(cacheKey, places);
+        setCachedPlaces(cacheKey, places);
         return places;
     };
-    const result = nominatimQueue.then(run, run);
-    nominatimQueue = result.catch(() => {});
-    return result;
+    return enqueueNominatim(run, opts && opts.priority);
+}
+
+// Several search terms for one craving (e.g. biryani recall), merged + deduped.
+// Stops early once we have enough real places, so it stays fast.
+async function searchPlacesNearTerms(terms, center, radiusMeters, limit, opts) {
+    const all = [];
+    for (const term of terms) {
+        try {
+            const found = await searchPlacesNear(term, center, radiusMeters, limit, null, opts);
+            all.push(...found);
+        } catch (e) { console.warn('Place search failed for', term, e); }
+        if (dedupePlaces(all, { uniqueNames: true }).length >= 8) break;
+    }
+    return dedupePlaces(all, { uniqueNames: true });
+}
+
+// Race two data paths; first result with real places wins, the loser keeps
+// running in the background only to warm the cache. This is what stops
+// Explore waiting ~60s for Overpass to fail before trying the fallback.
+function raceFirstGood(entries) {
+    return new Promise((resolve, reject) => {
+        let settled = 0, lastError = null, done = false;
+        entries.forEach(({ tag, promise }) => {
+            Promise.resolve(promise).then((value) => {
+                const count = Array.isArray(value) ? value.length
+                    : value && value.elements ? value.elements.length : value ? 1 : 0;
+                if (!done && count > 0) { done = true; resolve({ tag, value }); return; }
+                settled++;
+                if (!done && settled === entries.length) {
+                    done = true;
+                    if (lastError) reject(lastError); else resolve({ tag: null, value: [] });
+                }
+            }).catch((e) => {
+                lastError = e; settled++;
+                if (!done && settled === entries.length) { done = true; reject(lastError); }
+            });
+        });
+    });
 }
 
 const CATEGORY_SEARCH = {
@@ -1488,18 +1678,35 @@ const CATEGORY_SEARCH = {
     luxury: ['spa', { amenity: 'spa' }]
 };
 
-async function fetchCategoryPlacesFallback(center, categories, radiusMeters) {
+async function fetchCategoryPlacesFallback(center, categories, radiusMeters, opts) {
     const all = [];
     for (const cat of categories) {
         const spec = CATEGORY_SEARCH[cat];
         if (!spec) continue;
         try {
-            const places = await searchPlacesNear(spec[0], center, radiusMeters || 7000, 25, spec[1]);
+            const places = await searchPlacesNear(spec[0], center, radiusMeters || 7000, 25, spec[1], opts);
             places.forEach(p => all.push(Object.assign({}, p, { fallbackCategory: cat })));
         } catch (e) { console.warn('Nominatim fallback failed for', cat, e); }
     }
-    return dedupePlaces(all);
+    return dedupePlaces(all, { uniqueNames: true });
 }
+
+// Prefetch destination places in the background as soon as a destination is
+// chosen, so Explore is instant (cache hit) instead of a long wait.
+// Low priority: any real user search jumps ahead of this in the queue.
+let prefetchKey = '';
+function prefetchDestinationPlaces(dest) {
+    if (!dest || !Number.isFinite(dest.lat) || !Number.isFinite(dest.lon)) return;
+    const key = `${dest.lat.toFixed(3)},${dest.lon.toFixed(3)}`;
+    if (key === prefetchKey) return;
+    prefetchKey = key;
+    const core = ['food', 'cafe', 'dessert', 'landmark', 'nature', 'hotel'];
+    const rest = ['adventure', 'nightlife', 'shop'];
+    fetchCategoryPlacesFallback(dest, core, 8000, { priority: 'low' })
+        .then(() => fetchCategoryPlacesFallback(dest, rest, 8000, { priority: 'low' }))
+        .catch(() => {});
+}
+window.prefetchDestinationPlaces = prefetchDestinationPlaces;
 
 async function fetchPOIsInBulk(searchPoints, categories) {
     if (searchPoints.length === 0 || categories.length === 0) return;
@@ -1566,49 +1773,45 @@ async function fetchPOIsInBulk(searchPoints, categories) {
     if (!unionBlock) return;
 
     const query = `
-    [out:json][timeout:20];
+    [out:json][timeout:12];
     (
       ${unionBlock}
     );
     out body 60;
   `;
 
-    // Try primary and fallback Overpass servers (hedged: the next server starts early
-    // if the current one fails or is slow, and the first good response wins)
-    const servers = OVERPASS_SERVERS;
-
-    let data = null;
-    let errorDetails = null;
-    let success = false;
-
+    // Race a SHORT Overpass attempt against the destination fallback (usually
+    // already prefetched/cached, so instant). First real places win; nobody
+    // waits a minute for servers to fail one by one any more.
+    const dest = state.currentDestination || state.route.stops[state.route.stops.length - 1] || searchPoints[searchPoints.length - 1];
+    let raced;
     try {
-        data = await fetchOverpass(query, servers, (msg) => { errorDetails = msg; });
-        success = true;
+        raced = await raceFirstGood([
+            { tag: 'overpass', promise: fetchOverpass(query, OVERPASS_SERVERS, () => {}, { timeoutMs: 6000, maxServers: 2, deadlineMs: 9000 }) },
+            { tag: 'fallback', promise: dest ? fetchCategoryPlacesFallback(dest, categories, 8000) : Promise.resolve([]) }
+        ]);
     } catch (e) {
-        errorDetails = errorDetails || e.message;
+        throw new Error(`All place servers failed or timed out. Last error: ${e && e.message}`);
     }
 
-    if (success && data && data.elements) {
-        // Track unique nodes to prevent duplicate markers
-        const seenIds = new Set();
-        data.elements.forEach(poi => {
+    if (raced.tag === 'overpass' && raced.value && raced.value.elements) {
+        const seenIds = new Set(); const seenNames = new Set();
+        raced.value.elements.forEach(poi => {
             if (seenIds.has(poi.id)) return;
             seenIds.add(poi.id);
-
+            const nm = String(poi.tags && poi.tags.name || '').trim().toLowerCase();
+            if (nm && seenNames.has(nm)) return;
+            if (nm) seenNames.add(nm);
             const matchedCategory = getCategoryForElement(poi);
-            if (matchedCategory) {
+            if (matchedCategory && poi.tags && poi.tags.name) {
                 createPOIMarker(poi, matchedCategory);
             }
         });
+    } else if (raced.tag === 'fallback' && raced.value.length) {
+        console.log(`Showing ${raced.value.length} real places around the destination`);
+        raced.value.forEach(poi => createPOIMarker(poi, poi.fallbackCategory || getCategoryForElement(poi) || categories[0]));
     } else {
-        // Overpass busy/down: fall back to Nominatim around the destination
-        const dest = state.currentDestination || state.route.stops[state.route.stops.length - 1] || searchPoints[searchPoints.length - 1];
-        const fallback = dest ? await fetchCategoryPlacesFallback(dest, categories, 7000) : [];
-        if (!fallback.length) {
-            throw new Error(`All place servers failed or timed out. Last error: ${errorDetails}`);
-        }
-        console.log(`Overpass unavailable; showing ${fallback.length} real places from Nominatim fallback`);
-        fallback.forEach(poi => createPOIMarker(poi, poi.fallbackCategory || getCategoryForElement(poi) || categories[0]));
+        throw new Error('No places were found near your destination just now.');
     }
 }
 
@@ -1871,8 +2074,8 @@ function generateItinerary(searchPoints) {
 
     if (!itineraryPanel || !itineraryContent) return;
 
-    // Calculate route distance (approximate)
-    const routeDistance = calculateRouteDistance();
+    // Same distance Your Route shows: real OSRM km when available
+    const routeDistance = Math.round(state.route.actualDistance || calculateRouteDistance());
     const tripDays = state.trip.days;
     const selectedStyles = getSelectedStyles();
 
@@ -1898,8 +2101,8 @@ function generateItinerary(searchPoints) {
     // Route info header
     html += `
         <div class="itinerary-route-info">
-            <div class="itinerary-route-stat">📍 ${state.route.stops.length} stops</div>
-            <div class="itinerary-route-stat">📏 ${routeDistance} km</div>
+            <div class="itinerary-route-stat">📍 ${state.route.stops.length} stop${state.route.stops.length === 1 ? '' : 's'}</div>
+            <div class="itinerary-route-stat">📏 ${routeDistance.toLocaleString('en-IN')} km${state.route.actualDuration ? ' · ' + fmtRouteDuration(state.route.actualDuration) : ''}</div>
             <div class="itinerary-route-stat">📅 ${tripDays} days</div>
         </div>
     `;

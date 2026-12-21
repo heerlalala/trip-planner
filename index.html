@@ -10,7 +10,7 @@
 
   <!-- Warm up connections to third-party origins used on first paint / first interaction -->
   <link rel="preconnect" href="https://unpkg.com" crossorigin>
-  <link rel="preconnect" href="https://tile.openstreetmap.org" crossorigin>
+  <link rel="preconnect" href="https://basemaps.cartocdn.com" crossorigin>
   <link rel="dns-prefetch" href="https://nominatim.openstreetmap.org">
   <link rel="dns-prefetch" href="https://router.project-osrm.org">
   <link rel="dns-prefetch" href="https://overpass-api.de">
@@ -163,8 +163,12 @@
           </ul>
           <div class="route-summary" id="route-summary" aria-live="polite"></div>
           <button class="add-stop-btn" id="add-stop-btn">
-            <span>+</span> Add a stop
+            <span>+</span> Add a stop on the map
           </button>
+          <div class="stop-search">
+            <input type="text" id="stop-search-input" class="form-input" placeholder="…or type a stop: Ajmer" autocomplete="off" aria-label="Search for a stop to add">
+            <div id="stop-search-results" class="search-results"></div>
+          </div>
           <button type="button" class="clear-trip-btn" id="clear-trip-btn">Clear trip</button>
         </div>
 

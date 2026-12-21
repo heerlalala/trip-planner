@@ -277,7 +277,7 @@
 
     // One Overpass request with a separate, size-limited result set per item
     function buildAroundQuery(items) {
-        let q = '[out:json][timeout:25];\n';
+        let q = '[out:json][timeout:12];\n';
         items.forEach((it, i) => {
             q += '(\n';
             it.filters.forEach(([k, re]) => {
@@ -304,8 +304,9 @@
     }
 
     async function overpassQuery(query) {
-        // the planner's queries ask the server for up to 40s, so wait a little longer than that
-        return fetchOverpass(query, OVERPASS_SERVERS, () => {}, { timeoutMs: 20000 });
+        // Short attempt only: callers race this against the Nominatim fallback,
+        // so a busy Overpass can no longer stall Explore for a minute.
+        return fetchOverpass(query, OVERPASS_SERVERS, () => {}, { timeoutMs: 7000, maxServers: 2, deadlineMs: 10000 });
     }
 
     // ----------------------------------------------------------------------
@@ -646,7 +647,7 @@
         const key = pts.map((p) => `${p[1].toFixed(5)},${p[0].toFixed(5)}`).join(';');
         if (legCache.has(key)) return legCache.get(key);
         const ctrl = new AbortController();
-        const timer = setTimeout(() => ctrl.abort(), 12000);
+        const timer = setTimeout(() => ctrl.abort(), 5000);
         try {
             const res = await fetch(
                 `https://router.project-osrm.org/route/v1/driving/${key}?overview=simplified&geometries=geojson`,
@@ -787,7 +788,7 @@
             ['cuisine', /(street_food|chaat|snack|vada_pav|pani_puri|roll)/i],
             ['name', /(chaat|vada ?pav|pani ?puri|street|rolls?)/i]
         ] },
-        biryani: { emoji: '🍛', label: 'Biryani', searchTerm: 'biryani', time: '13:30', dwell: 60, filters: [['cuisine', /biryani/i], ['name', /biryani/i]] }
+        biryani: { emoji: '🍛', label: 'Biryani', searchTerm: 'biryani', searchTerms: ['biryani', 'biryani house', 'hyderabadi biryani'], time: '13:30', dwell: 60, filters: [['cuisine', /(biryani|mughlai|hyderabadi)/i], ['name', /(biryani|biriyani)/i]] }
     };
 
     const crav = { token: 0, layer: null, radius: 3000, spec: null, markers: [] };
@@ -846,29 +847,33 @@
             return;
         }
 
-        let places;
-        try {
-            const data = await overpassQuery(buildAroundQuery([{
-                lat: center.lat, lon: center.lon, radius: crav.radius, filters: spec.filters, limit: 80
-            }]));
-            if (token !== crav.token) return;
-            places = dedupePlaces(normalizeElements(data))
+        const fetchCraving = async (radius) => {
+            const raced = await raceFirstGood([
+                { tag: 'overpass', promise: overpassQuery(buildAroundQuery([{
+                    lat: center.lat, lon: center.lon, radius, filters: spec.filters, limit: 60
+                }])).then((data) => dedupePlaces(normalizeElements(data), { uniqueNames: true })) },
+                { tag: 'nominatim', promise: searchPlacesNearTerms(
+                    spec.searchTerms || [spec.searchTerm || spec.label], center, radius, 25) }
+            ]);
+            return (Array.isArray(raced.value) ? raced.value : [])
                 .map((p) => Object.assign(p, { dist: haversineDistance(center.lat, center.lon, p.lat, p.lon) }))
                 .sort((a, b) => a.dist - b.dist)
                 .slice(0, 12);
+        };
+        let places;
+        try {
+            places = await fetchCraving(crav.radius);
+            if (token !== crav.token) return;
+            // Thin results (e.g. biryani in Jaipur): widen once automatically
+            if (places.length < 5 && crav.radius < 10000) {
+                const wider = await fetchCraving(10000).catch(() => []);
+                if (token !== crav.token) return;
+                if (wider.length > places.length) { places = wider; crav.radius = 10000; }
+            }
         } catch (e) {
             if (token !== crav.token) return;
-            // Overpass busy: same OSM data via Nominatim around the same centre
-            try {
-                const fb = await searchPlacesNear(spec.searchTerm || spec.label, center, crav.radius, 20);
-                if (token !== crav.token) return;
-                places = fb.map((p) => Object.assign(p, { dist: haversineDistance(center.lat, center.lon, p.lat, p.lon) }))
-                    .sort((a, b) => a.dist - b.dist).slice(0, 12);
-            } catch (e2) {
-                if (token !== crav.token) return;
-                out.innerHTML = '<div class="craving-msg">The map servers are busy right now. <button class="craving-link" data-craving-action="retry">Try again</button></div>';
-                return;
-            }
+            out.innerHTML = '<div class="craving-msg">The map servers are busy right now. <button class="craving-link" data-craving-action="retry">Try again</button></div>';
+            return;
         }
 
         if (crav.layer) state.map.removeLayer(crav.layer);
@@ -917,7 +922,7 @@
             const c = CRAVINGS[chip.dataset.craving];
             document.querySelectorAll('.craving-chip').forEach((el) => el.classList.toggle('active', el === chip));
             crav.radius = 3000;
-            runCraving({ label: c.label, emoji: c.emoji, filters: c.filters, time: c.time, dwell: c.dwell, searchTerm: c.searchTerm });
+            runCraving({ label: c.label, emoji: c.emoji, filters: c.filters, time: c.time, dwell: c.dwell, searchTerm: c.searchTerm, searchTerms: c.searchTerms });
             return;
         }
         const add = e.target.closest('[data-craving-add]');
@@ -1088,6 +1093,9 @@
     }
 
     function openTripPlanner() {
+        if (state.currentDestination && window.prefetchDestinationPlaces) {
+            window.prefetchDestinationPlaces(state.currentDestination);
+        }
         if (state.route.stops.length === 0 && !state.currentDestination) {
             alert('Please select a destination first');
             return;
@@ -1119,6 +1127,40 @@
         extraSeq = extras.reduce((m, x) => Math.max(m, x.uid || 0), 0);
     } catch (e) { /* ignore */ }
     let plan = null;
+    const PLAN_CACHE_KEY = 'voyage.plan.cache.v1';
+    function savePlanCache() {
+        if (!plan) return;
+        try {
+            const strip = (it) => {
+                const { marker, slot, ...rest } = it;
+                return rest;
+            };
+            localStorage.setItem(PLAN_CACHE_KEY, JSON.stringify({
+                t: Date.now(), sig: anchorsSig(), prefs: plan.prefs, warnings: plan.warnings,
+                base: plan.base ? { id: plan.base.id, name: plan.base.name, lat: plan.base.lat, lon: plan.base.lon, tags: plan.base.tags } : null,
+                days: plan.days.map((d) => ({
+                    index: d.index, wd: d.wd, items: d.items.map(strip),
+                    legs: d.legs, coords: d.coords, estimated: d.estimated,
+                    driveMin: d.driveMin, driveKm: d.driveKm, warnings: d.warnings, notes: d.notes
+                }))
+            }));
+        } catch (e) { /* quota: plan still shows this session */ }
+    }
+    function restorePlanCache() {
+        try {
+            const saved = JSON.parse(localStorage.getItem(PLAN_CACHE_KEY));
+            if (!saved || !saved.days || !saved.days.length) return;
+            if (saved.sig !== anchorsSig()) return; // route changed since
+            if (Date.now() - saved.t > 7 * 24 * 60 * 60 * 1000) return;
+            plan = {
+                prefs: saved.prefs, ctx: null, days: saved.days, base: saved.base,
+                warnings: saved.warnings || [], active: 0, candById: new Map()
+            };
+            showPlanPanel();
+            renderPlan();
+            drawPlan();
+        } catch (e) { /* ignore */ }
+    }
     let planToken = 0;
     let planning = false;
     let planLayer = null;
@@ -1134,9 +1176,13 @@
         const box = planBox();
         if (!box) return;
         showPlanPanel();
+        const nDays = Math.min(Math.max(1, state.trip.days || 1), MAX_PLAN_DAYS);
+        const skeleton = Array.from({ length: Math.min(nDays, 4) }, (_, i) =>
+            `<div class="plan-skeleton-row"><span>Day ${i + 1}</span><div class="plan-skeleton-bar"></div></div>`).join('');
         box.innerHTML = `<div class="plan-progress"><span class="spinner"></span>
-      <div><strong>Planning your trip…</strong><div class="plan-progress-text">${esc(text)}</div></div>
-      <div class="plan-steps">Step ${step} of 3</div></div>`;
+      <div><strong>Planning your ${nDays}-day trip…</strong><div class="plan-progress-text">${esc(text)}</div></div>
+      <div class="plan-steps">Step ${step} of 3</div></div>
+      <div class="plan-skeleton" aria-hidden="true">${skeleton}</div>`;
     }
 
     function setPlanError(message) {
@@ -1166,29 +1212,26 @@
             let { slotsByDay, queryItems } = planSlots(ctx);
             let cands = [];
             let usedFallback = false;
-            try {
-                const data = await overpassQuery(buildAroundQuery(queryItems));
-                if (token !== planToken) return;
-                cands = dedupePlaces(normalizeElements(data));
-            } catch (overpassError) {
-                if (token !== planToken) return;
-                // Overpass busy/down: build the plan around the destination
-                // from Nominatim (same OSM data) instead of failing outright.
-                const dest = ctx.anchors[ctx.anchors.length - 1];
-                const cats = new Set();
-                slotsByDay.forEach((slots) => slots.forEach((s) => s.cats.forEach((c) => cats.add(c))));
-                if (prefs.cover && prefs.cover.stay) cats.add('hotel');
-                setPlanProgress('Map servers are busy — finding places another way…', 1);
-                const fb = await fetchCategoryPlacesFallback(dest, Array.from(cats), 8000);
-                if (token !== planToken) return;
-                if (fb.length) {
-                    usedFallback = true;
-                    ctx.mode = 'local';
-                    ctx.planAtDestination = true;
-                    slotsByDay = planSlots(ctx).slotsByDay;
-                    cands = fb;
-                } else throw overpassError;
+            // Race both data paths: corridor Overpass (short attempt) vs
+            // destination places (usually prefetched, so instant). First
+            // real places win — Explore no longer waits ~60s to fail over.
+            const dest = ctx.anchors[ctx.anchors.length - 1];
+            const cats = new Set();
+            slotsByDay.forEach((slots) => slots.forEach((s) => s.cats.forEach((c) => cats.add(c))));
+            if (prefs.cover && prefs.cover.stay) cats.add('hotel');
+            const raced = await raceFirstGood([
+                { tag: 'overpass', promise: overpassQuery(buildAroundQuery(queryItems))
+                    .then((data) => dedupePlaces(normalizeElements(data), { uniqueNames: true })) },
+                { tag: 'fallback', promise: fetchCategoryPlacesFallback(dest, Array.from(cats), 8000) }
+            ]);
+            if (token !== planToken) return;
+            if (raced.tag === 'fallback') {
+                usedFallback = ctx.mode === 'corridor';
+                ctx.mode = 'local';
+                ctx.planAtDestination = true;
+                slotsByDay = planSlots(ctx).slotsByDay;
             }
+            cands = raced.value || [];
             if (!cands.length) {
                 setPlanError('No places were found near your route. The free map servers may be busy, or the area has little data. Please try again.');
                 return;
@@ -1200,14 +1243,8 @@
             extras.forEach((ex) => insertExtra(assembled.days[Math.min(ex.dayIndex, assembled.days.length - 1)], ex));
             renderExtras();
 
-            setPlanProgress('Calculating real drive times between stops…', 3);
-            for (const day of assembled.days) {
-                await refreshDay(day, prefs);
-                if (token !== planToken) return;
-            }
-
             const warnings = [];
-            if (usedFallback) warnings.push('Live route place data was busy, so this plan is centred on your destination. Tap Try again later for places along the whole route.');
+            if (usedFallback) warnings.push('This plan is centred on your destination for speed. Tap Try again later for places along the whole route.');
             if (ctx.requestedDays > MAX_PLAN_DAYS) {
                 warnings.push(`Your trip is ${ctx.requestedDays} days; the plan covers the first ${MAX_PLAN_DAYS}.`);
             }
@@ -1215,12 +1252,32 @@
                 prefs, ctx, days: assembled.days, base: assembled.base, warnings, active: 0,
                 candById: new Map(cands.map((c) => [c.id, c]))
             };
+            // Show the itinerary NOW with estimated legs; real OSRM drive
+            // times fill in right after (labelled estimated until then).
+            assembled.days.forEach((day) => {
+                const pts = day.items.map((i) => [i.lat, i.lon]);
+                const est = estimateLegs(pts);
+                day.legs = est.legs; day.coords = est.coords; day.estimated = true;
+                computeTimeline(day.items, day.legs, timeToMin(prefs.startTime));
+                annotateStatuses(day);
+                day.driveMin = est.legs.reduce((a, l) => a + l.min, 0);
+                day.driveKm = est.legs.reduce((a, l) => a + l.km, 0);
+                day.warnings = [];
+            });
             showPlanPanel();
             renderPlan();
             drawPlan();
             focusDay(0, false);
             const box = planBox();
             if (box && box.scrollIntoView) box.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            savePlanCache();
+            // Real drive times, all days in parallel, then one re-render
+            await Promise.all(assembled.days.map((day) => refreshDay(day, prefs).catch(() => {})));
+            if (token !== planToken) return;
+            renderPlan();
+            drawPlan();
+            focusDay(plan.active, false);
+            savePlanCache();
         } catch (e) {
             console.error('Planning failed:', e);
             if (token === planToken) setPlanError('We couldn’t reach the live place data. Please check your connection and try again.');
@@ -1936,6 +1993,13 @@
         }
         const box = planBox();
         if (box) box.addEventListener('click', onPlanClick);
+        setTimeout(restorePlanCache, 400);
+        window.clearVoyagePlan = () => {
+            plan = null;
+            try { localStorage.removeItem(PLAN_CACHE_KEY); } catch (e) { /* ignore */ }
+            clearPlanLayer();
+            const b = planBox(); if (b) b.innerHTML = '';
+        };
 
         window.clearVoyageExtras = () => {
             extras = []; extrasSig = ''; plan = null;
