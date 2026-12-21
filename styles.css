@@ -3006,3 +3006,9 @@ h4 {
 }
 @keyframes plan-shimmer { from { background-position: 200% 0; } to { background-position: -200% 0; } }
 .plan-progress-text { font-size: 0.82rem; }
+
+/* Round 2b: plan metrics never split mid-chunk ("2h / 59m", "9 / stops") */
+.plan-meta { overflow-wrap: normal; line-height: 1.7; }
+.plan-meta-chunk { white-space: nowrap; }
+.plan-day-summary .plan-meta-chunk { white-space: nowrap; }
+.plan-day-summary { line-height: 1.7; }

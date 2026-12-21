@@ -7,10 +7,11 @@ const CONFIG = {
     map: {
         defaultCenter: [20.5937, 78.9629], // India center
         defaultZoom: 5,
-        // CARTO Voyager basemap: all a-d subdomains serve tiles. The OSM tile
-        // host has no 'd' subdomain, so requesting it left black checkerboard holes.
-        tileLayer: 'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png',
-        attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions">CARTO</a>'
+        // OpenStreetMap standard tiles: free, no API key. Subdomains are
+        // ONLY a/b/c — there is no 'd' host, and requesting it left black
+        // checkerboard holes. (CARTO basemaps now serve an API-key watermark.)
+        tileLayer: 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
+        attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
     },
     search: {
         debounceMs: 700,  // Restored to 700ms to comply with Nominatim usage policy and prevent IP blocks
@@ -275,8 +276,8 @@ function initMap() {
     // Create tile layers
     state.streetLayer = L.tileLayer(CONFIG.map.tileLayer, {
         attribution: CONFIG.map.attribution,
-        maxZoom: 20,
-        subdomains: 'abcd',
+        maxZoom: 19,
+        subdomains: 'abc',
         keepBuffer: 2,
         updateWhenZooming: false,
         updateWhenIdle: false
@@ -295,7 +296,16 @@ function initMap() {
     state.satelliteLayer = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {
         attribution: '&copy; Esri &mdash; Source: Esri, DigitalGlobe, GeoEye, Earthstar Geographics',
         maxZoom: 19,
+        keepBuffer: 2,
         updateWhenZooming: false
+    });
+    state.satelliteLayer.on('tileerror', (e) => {
+        const img = e.tile;
+        if (img && !img.dataset.retried) {
+            img.dataset.retried = '1';
+            const src = img.src;
+            setTimeout(() => { img.src = src + (src.includes('?') ? '&' : '?') + 'retry=1'; }, 600);
+        }
     });
 
     // Add street layer by default
@@ -585,8 +595,44 @@ function initEventListeners() {
 const TRIP_STORAGE_KEY = 'voyage.trip.v1';
 let restoringTrip = false;
 
+const GENERIC_STOP_NAMES = new Set(['', 'stop', 'starting point', 'unknown location']);
+function isGenericStopName(name) {
+    return GENERIC_STOP_NAMES.has(String(name || '').trim().toLowerCase());
+}
+// A/C rows must always show Mumbai/Jaipur, never a generic placeholder:
+// heal first/last stop names from origin/destination state and the inputs.
+function syncStopNames() {
+    const stops = state.route.stops;
+    if (!stops.length) return;
+    const inputName = (id) => {
+        try { const el = document.getElementById(id); return el ? el.value.trim() : ''; } catch (e) { return ''; }
+    };
+    const first = stops[0];
+    const last = stops[stops.length - 1];
+    const originName = [state.currentOrigin && state.currentOrigin.name, inputName('origin-search'), first.name]
+        .find((n) => !isGenericStopName(n));
+    if (originName) {
+        first.name = originName;
+        if (state.currentOrigin) state.currentOrigin.name = originName;
+    }
+    if (stops.length > 1) {
+        const destName = [state.currentDestination && state.currentDestination.name, inputName('destination-search'), last.name]
+            .find((n) => !isGenericStopName(n));
+        if (destName) {
+            last.name = destName;
+            if (state.currentDestination) state.currentDestination.name = destName;
+        }
+    }
+}
+function notifyRouteChanged() {
+    if (window.onVoyageRouteChanged) {
+        try { window.onVoyageRouteChanged(); } catch (e) { /* ignore */ }
+    }
+}
+
 function saveTripState() {
     if (restoringTrip) return;
+    syncStopNames();
     try {
         const stops = state.route.stops.map((s, i, arr) => ({
             lat: s.lat, lon: s.lon,
@@ -595,7 +641,12 @@ function saveTripState() {
         }));
         const data = {
             stops,
-            origin: state.currentOrigin, destination: state.currentDestination,
+            origin: state.currentOrigin
+                ? { ...state.currentOrigin, name: (stops[0] && stops[0].name) || state.currentOrigin.name }
+                : (stops[0] ? { lat: stops[0].lat, lon: stops[0].lon, name: stops[0].name } : null),
+            destination: state.currentDestination
+                ? { ...state.currentDestination, name: (stops.length > 1 && stops[stops.length - 1].name) || state.currentDestination.name }
+                : (stops.length > 1 ? { lat: stops[stops.length - 1].lat, lon: stops[stops.length - 1].lon, name: stops[stops.length - 1].name } : null),
             days: state.trip.days,
             budget: Number.isFinite(state.trip.budget) ? state.trip.budget : null,
             budgetUnlimited: !Number.isFinite(state.trip.budget),
@@ -1109,6 +1160,7 @@ function removeStop(index) {
 }
 
 function updateStopsList() {
+    syncStopNames();
     const list = document.getElementById('stops-list');
 
     if (state.route.stops.length === 0) {
@@ -1123,6 +1175,7 @@ function updateStopsList() {
     `;
         updateRouteSummary();
         saveTripState();
+        notifyRouteChanged();
         return;
     }
 
@@ -1147,6 +1200,7 @@ function updateStopsList() {
     }).join('');
     updateRouteSummary();
     saveTripState();
+    notifyRouteChanged();
 }
 
 const osrmCache = new Map();

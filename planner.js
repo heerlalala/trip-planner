@@ -1128,33 +1128,61 @@
     } catch (e) { /* ignore */ }
     let plan = null;
     const PLAN_CACHE_KEY = 'voyage.plan.cache.v1';
+    function slimTags(tags) {
+        const keep = ['name', 'amenity', 'shop', 'tourism', 'leisure', 'cuisine', 'opening_hours', 'website', 'contact:website', 'phone', 'contact:phone'];
+        const out = {};
+        keep.forEach((k) => { if (tags && tags[k]) out[k] = tags[k]; });
+        return out;
+    }
     function savePlanCache() {
         if (!plan) return;
+        // Keep the payload small (no alternatives, slim tags, downsampled
+        // geometry): the full object could exceed the localStorage quota,
+        // which silently meant no itinerary restored after reload.
+        const strip = (it) => {
+            const { marker, slot, alts, ...rest } = it;
+            return { ...rest, tags: slimTags(it.tags) };
+        };
+        const downsample = (coords, max) => {
+            if (!Array.isArray(coords) || coords.length <= max) return coords || [];
+            const step = Math.ceil(coords.length / max);
+            const out = coords.filter((_, i) => i % step === 0);
+            if (out[out.length - 1] !== coords[coords.length - 1]) out.push(coords[coords.length - 1]);
+            return out;
+        };
+        const payload = (coordMax) => JSON.stringify({
+            t: Date.now(), sig: anchorsSig(),
+            anchors: getAnchors().map((a) => ({ lat: a.lat, lon: a.lon, name: a.name || '' })),
+            prefs: plan.prefs, warnings: plan.warnings,
+            base: plan.base ? { id: plan.base.id, name: plan.base.name, lat: plan.base.lat, lon: plan.base.lon, tags: slimTags(plan.base.tags) } : null,
+            days: plan.days.map((d) => ({
+                index: d.index, wd: d.wd, items: d.items.map(strip),
+                legs: d.legs, coords: coordMax ? downsample(d.coords, coordMax) : d.items.map((i) => [i.lat, i.lon]),
+                estimated: d.estimated,
+                driveMin: d.driveMin, driveKm: d.driveKm, warnings: d.warnings, notes: d.notes
+            }))
+        });
         try {
-            const strip = (it) => {
-                const { marker, slot, ...rest } = it;
-                return rest;
-            };
-            localStorage.setItem(PLAN_CACHE_KEY, JSON.stringify({
-                t: Date.now(), sig: anchorsSig(), prefs: plan.prefs, warnings: plan.warnings,
-                base: plan.base ? { id: plan.base.id, name: plan.base.name, lat: plan.base.lat, lon: plan.base.lon, tags: plan.base.tags } : null,
-                days: plan.days.map((d) => ({
-                    index: d.index, wd: d.wd, items: d.items.map(strip),
-                    legs: d.legs, coords: d.coords, estimated: d.estimated,
-                    driveMin: d.driveMin, driveKm: d.driveKm, warnings: d.warnings, notes: d.notes
-                }))
-            }));
-        } catch (e) { /* quota: plan still shows this session */ }
+            localStorage.setItem(PLAN_CACHE_KEY, payload(160));
+        } catch (e) {
+            try { localStorage.setItem(PLAN_CACHE_KEY, payload(0)); } catch (e2) { /* quota: plan still shows this session */ }
+        }
     }
     function restorePlanCache() {
+        if (plan) return;
         try {
             const saved = JSON.parse(localStorage.getItem(PLAN_CACHE_KEY));
             if (!saved || !saved.days || !saved.days.length) return;
-            if (saved.sig !== anchorsSig()) return; // route changed since
+            // Accept the same endpoints even if a middle stop (e.g. Ajmer)
+            // was added after planning: Mumbai->Jaipur plan, then Ajmer
+            // inserted, must still restore on reload.
+            const savedAnchors = (saved.anchors && saved.anchors.length) ? saved.anchors : parseAnchorsSig(saved.sig);
+            if (saved.sig !== anchorsSig() && !anchorsEndpointsMatch(savedAnchors, getAnchors())) return;
             if (Date.now() - saved.t > 7 * 24 * 60 * 60 * 1000) return;
             plan = {
                 prefs: saved.prefs, ctx: null, days: saved.days, base: saved.base,
-                warnings: saved.warnings || [], active: 0, candById: new Map()
+                warnings: saved.warnings || [], active: 0, candById: new Map(),
+                anchors: savedAnchors
             };
             showPlanPanel();
             renderPlan();
@@ -1250,7 +1278,8 @@
             }
             plan = {
                 prefs, ctx, days: assembled.days, base: assembled.base, warnings, active: 0,
-                candById: new Map(cands.map((c) => [c.id, c]))
+                candById: new Map(cands.map((c) => [c.id, c])),
+                anchors: ctx.anchors.map((a) => ({ lat: a.lat, lon: a.lon, name: a.name || '' }))
             };
             // Show the itinerary NOW with estimated legs; real OSRM drive
             // times fill in right after (labelled estimated until then).
@@ -1321,7 +1350,7 @@
 
     function dayHTML(day) {
         const stops = day.items.filter((i) => i.kind === 'stop').length;
-        let html = `<div class="plan-day-summary">🚗 ${fmtDur(day.driveMin)} driving · ${fmtKm(day.driveKm)} · ${stops} stop${stops === 1 ? '' : 's'}${day.estimated ? ' · times estimated' : ''}</div>`;
+        let html = `<div class="plan-day-summary"><span class="plan-meta-chunk">🚗 ${fmtDur(day.driveMin)} local driving</span> · <span class="plan-meta-chunk">${fmtKm(day.driveKm)} in-city</span> · <span class="plan-meta-chunk">${stops} stop${stops === 1 ? '' : 's'}</span>${day.estimated ? ' · <span class="plan-meta-chunk">times estimated</span>' : ''}</div>`;
         let n = 0;
         day.items.forEach((it, i) => {
             if (i > 0) html += legHTML(it.legBefore);
@@ -1347,7 +1376,7 @@
       <div class="plan-header">
         <div>
           <div class="plan-title-main">🗓️ Your ${days.length}-day plan</div>
-          <div class="plan-meta">${group ? group[1] + ' ' + esc(group[2]) : ''} · ${esc(prefs.pace)} pace · from ${fmtClock(timeToMin(prefs.startTime))} · 🚗 ${fmtDur(totalMin)} · ${fmtKm(totalKm)}</div>
+          <div class="plan-meta"><span class="plan-meta-chunk">${group ? group[1] + ' ' + esc(group[2]) : ''}</span> · <span class="plan-meta-chunk">${esc(prefs.pace)} pace</span> · <span class="plan-meta-chunk">from ${fmtClock(timeToMin(prefs.startTime))}</span> · <span class="plan-meta-chunk">🚗 ${fmtDur(totalMin)} local driving</span> · <span class="plan-meta-chunk">${fmtKm(totalKm)} in-city</span></div>
         </div>
         <div class="plan-header-actions">
           <button type="button" data-plan-action="add">➕ Add</button>
@@ -1423,6 +1452,7 @@
         renderPlan();
         drawPlan();
         focusDay(plan.active, false);
+        savePlanCache();
     }
 
     async function swapItem(d, i) {
@@ -1533,13 +1563,35 @@
 
     function destInfo() {
         const a = getAnchors();
-        if (!a.length) return null;
-        const d = a[a.length - 1];
-        return { lat: d.lat, lon: d.lon, name: String(d.name || '').split(',')[0].trim() || 'your destination' };
+        const d = a.length ? a[a.length - 1] : state.currentDestination;
+        if (!d) return null;
+        let name = String(d.name || '').split(',')[0].trim();
+        if (!name || /^(stop|starting point|unknown location)$/i.test(name)) {
+            name = String((state.currentDestination && state.currentDestination.name) || '').split(',')[0].trim();
+        }
+        if (!name || /^(stop|starting point|unknown location)$/i.test(name)) {
+            const input = $('destination-search');
+            name = input ? input.value.trim() : '';
+        }
+        return { lat: d.lat, lon: d.lon, name: name || 'your destination' };
     }
 
     function anchorsSig() {
         return getAnchors().map((a) => `${a.lat.toFixed(3)},${a.lon.toFixed(3)}`).join('|');
+    }
+
+    function parseAnchorsSig(sig) {
+        if (!sig) return [];
+        return String(sig).split('|').map((part) => {
+            const [lat, lon] = part.split(',').map(Number);
+            return { lat, lon };
+        }).filter((a) => Number.isFinite(a.lat) && Number.isFinite(a.lon));
+    }
+
+    function anchorsEndpointsMatch(a, b) {
+        if (!a || !b || !a.length || !b.length) return false;
+        const close = (x, y) => Math.abs(x.lat - y.lat) < 0.02 && Math.abs(x.lon - y.lon) < 0.02;
+        return close(a[0], b[0]) && close(a[a.length - 1], b[b.length - 1]);
     }
 
     let evList = [];
@@ -1993,7 +2045,14 @@
         }
         const box = planBox();
         if (box) box.addEventListener('click', onPlanClick);
+        // Route edits (select city, add Ajmer, remove stop, clear) keep the
+        // events card and saved plan in sync immediately, not on hover.
+        window.onVoyageRouteChanged = () => {
+            refreshEventsCard();
+            if (plan && anchorsEndpointsMatch(plan.anchors || [], getAnchors())) savePlanCache();
+        };
         setTimeout(restorePlanCache, 400);
+        setTimeout(restorePlanCache, 1500);
         window.clearVoyagePlan = () => {
             plan = null;
             try { localStorage.removeItem(PLAN_CACHE_KEY); } catch (e) { /* ignore */ }
