@@ -267,7 +267,7 @@ async function main() {
     });
 
 
-    await check('meetFitView frames example pins at India scale, not Arabia-China', () => {
+    await check('meetFitView frames full markers at India scale, not Arabia-China', () => {
         const pts = [[28.6139, 77.209], [19.076, 72.8777], [12.9716, 77.5946],
             [17.385, 78.4867], [32.2396, 77.1887]];
         const proj = (lat, lon, zoom) => {
@@ -275,33 +275,36 @@ async function main() {
             return [(lon + 180) / 360 * w,
                 (1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2 * w];
         };
-        const assertCentresInside = (view, size) => {
+        // Full marker bbox (34px pin + border/shadow, half-extent 22px),
+        // not just centres: Bengaluru/Manali icons clipped at zoom 6.0.
+        const assertMarkersInside = (view, size) => {
             const [cx, cy] = proj(view.center.lat, view.center.lon, view.zoom);
             for (const [lat, lon] of pts) {
                 const [x, y] = proj(lat, lon, view.zoom);
-                assert.ok(Math.abs(x - cx) <= size.x / 2 + 0.5, 'pin centre x inside');
-                assert.ok(Math.abs(y - cy) <= size.y / 2 + 0.5, 'pin centre y inside');
+                assert.ok(Math.abs(x - cx) + 22 <= size.x / 2 + 0.5, 'marker bbox x inside');
+                assert.ok(Math.abs(y - cy) + 22 <= size.y / 2 + 0.5, 'marker bbox y inside');
             }
         };
-        // Desktop 1520x959, 14px padding: exact fit ~5.962 snaps UP to
-        // zoom 6.0, ~33.4deg longitude span (integer snap to 5 = ~67deg).
+        // Desktop 1520x959, 20x44px padding: exact fit ~5.866 snaps to
+        // zoom 5.9, ~35.8deg span, full markers inside.
         const v = meet.meetFitView(pts, { x: 1520, y: 959 });
         assert.ok(v, 'view computed');
-        assert.strictEqual(v.zoom, 6.0, 'desktop zoom ' + v.zoom);
+        assert.ok(v.zoom >= 5.8 && v.zoom <= 5.9, 'desktop zoom ' + v.zoom);
         const lngSpan = 1520 / (256 * 2 ** v.zoom) * 360;
-        assert.ok(lngSpan > 33 && lngSpan < 34, 'visible longitude span ' + lngSpan);
+        assert.ok(lngSpan >= 34 && lngSpan <= 36, 'visible longitude span ' + lngSpan);
         assert.ok(v.center.lat > 20 && v.center.lat < 25, v.center);
         assert.ok(v.center.lon > 73 && v.center.lon < 78, v.center);
         assert.deepStrictEqual(
             [v.bounds.south, v.bounds.north, v.bounds.west, v.bounds.east],
             [12.9716, 32.2396, 72.8777, 78.4867]);
-        assertCentresInside(v, { x: 1520, y: 959 });
-        // Phone 390x700: exact fit ~5.491 snaps up to 5.5, pins inside.
+        assertMarkersInside(v, { x: 1520, y: 959 });
+        // Phone 390x700: full markers inside at India scale.
         const m = meet.meetFitView(pts, { x: 390, y: 700 });
-        assert.strictEqual(m.zoom, 5.5, 'mobile zoom ' + m.zoom);
-        assertCentresInside(m, { x: 390, y: 700 });
-        // Explicit 14px padding matches the default.
-        assert.strictEqual(meet.meetFitView(pts, { x: 1520, y: 959 }, { padding: 14 }).zoom, 6.0);
+        assert.ok(m.zoom >= 5.2 && m.zoom <= 5.5, 'mobile zoom ' + m.zoom);
+        assertMarkersInside(m, { x: 390, y: 700 });
+        // Explicit 20x44 padding matches the default.
+        assert.strictEqual(meet.meetFitView(pts, { x: 1520, y: 959 },
+            { paddingX: 20, paddingY: 44, markerHalf: 22 }).zoom, v.zoom);
         // Junk/stray points are rejected, never widen the frame.
         const junk = meet.meetFitView([...pts, [999, 999], [NaN, 0]], { x: 1520, y: 959 });
         assert.strictEqual(junk.zoom, v.zoom);
