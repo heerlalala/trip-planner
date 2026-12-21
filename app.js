@@ -278,7 +278,7 @@ function initMap() {
         attribution: CONFIG.map.attribution,
         maxZoom: 19,
         subdomains: 'abc',
-        keepBuffer: 2,
+        keepBuffer: 4,
         updateWhenZooming: false,
         updateWhenIdle: false
     });
@@ -599,29 +599,34 @@ const GENERIC_STOP_NAMES = new Set(['', 'stop', 'starting point', 'unknown locat
 function isGenericStopName(name) {
     return GENERIC_STOP_NAMES.has(String(name || '').trim().toLowerCase());
 }
-// A/C rows must always show Mumbai/Jaipur, never a generic placeholder:
-// heal first/last stop names from origin/destination state and the inputs.
+// A/C rows must always show Mumbai/Jaipur, never a generic placeholder.
+// Heal ONLY generic first/last names, and only from an origin/destination
+// whose coordinates actually match that stop. Never overwrite a real name:
+// during restore, Ajmer is briefly the "last" stop before Jaipur is added,
+// and the old code renamed it to the destination (Mumbai/Jaipur/Jaipur bug).
 function syncStopNames() {
     const stops = state.route.stops;
     if (!stops.length) return;
-    const inputName = (id) => {
-        try { const el = document.getElementById(id); return el ? el.value.trim() : ''; } catch (e) { return ''; }
+    const close = (a, b) => a && b && Number.isFinite(a.lat) && Number.isFinite(b.lat)
+        && Math.abs(a.lat - b.lat) < 0.02 && Math.abs(a.lon - b.lon) < 0.02;
+    const heal = (stop, candidate) => {
+        if (!stop || !isGenericStopName(stop.name)) return;
+        if (candidate && !isGenericStopName(candidate.name) && close(stop, candidate)) {
+            stop.name = candidate.name;
+        }
     };
     const first = stops[0];
     const last = stops[stops.length - 1];
-    const originName = [state.currentOrigin && state.currentOrigin.name, inputName('origin-search'), first.name]
-        .find((n) => !isGenericStopName(n));
-    if (originName) {
-        first.name = originName;
-        if (state.currentOrigin) state.currentOrigin.name = originName;
+    heal(first, state.currentOrigin);
+    if (stops.length === 1) heal(first, state.currentDestination);
+    else heal(last, state.currentDestination);
+    // Keep endpoint state names in step only when they are the same place.
+    if (state.currentOrigin && close(first, state.currentOrigin) && !isGenericStopName(first.name)) {
+        state.currentOrigin.name = first.name;
     }
-    if (stops.length > 1) {
-        const destName = [state.currentDestination && state.currentDestination.name, inputName('destination-search'), last.name]
-            .find((n) => !isGenericStopName(n));
-        if (destName) {
-            last.name = destName;
-            if (state.currentDestination) state.currentDestination.name = destName;
-        }
+    if (stops.length > 1 && state.currentDestination && close(last, state.currentDestination)
+        && !isGenericStopName(last.name)) {
+        state.currentDestination.name = last.name;
     }
 }
 function notifyRouteChanged() {
@@ -636,16 +641,18 @@ function saveTripState() {
     try {
         const stops = state.route.stops.map((s, i, arr) => ({
             lat: s.lat, lon: s.lon,
-            name: s.name || (i === 0 && state.currentOrigin && state.currentOrigin.name)
-                || (i === arr.length - 1 && state.currentDestination && state.currentDestination.name) || 'Stop'
+            name: (!isGenericStopName(s.name) ? s.name : null)
+                || (i === 0 && state.currentOrigin && state.currentOrigin.name)
+                || (i === arr.length - 1 && arr.length > 1 && state.currentDestination && state.currentDestination.name)
+                || 'Stop'
         }));
         const data = {
             stops,
             origin: state.currentOrigin
-                ? { ...state.currentOrigin, name: (stops[0] && stops[0].name) || state.currentOrigin.name }
+                ? { ...state.currentOrigin, name: (stops[0] && !isGenericStopName(stops[0].name) && stops[0].name) || state.currentOrigin.name }
                 : (stops[0] ? { lat: stops[0].lat, lon: stops[0].lon, name: stops[0].name } : null),
             destination: state.currentDestination
-                ? { ...state.currentDestination, name: (stops.length > 1 && stops[stops.length - 1].name) || state.currentDestination.name }
+                ? { ...state.currentDestination, name: (stops.length > 1 && !isGenericStopName(stops[stops.length - 1].name) && stops[stops.length - 1].name) || state.currentDestination.name }
                 : (stops.length > 1 ? { lat: stops[stops.length - 1].lat, lon: stops[stops.length - 1].lon, name: stops[stops.length - 1].name } : null),
             days: state.trip.days,
             budget: Number.isFinite(state.trip.budget) ? state.trip.budget : null,
@@ -692,7 +699,7 @@ function restoreTripState() {
         stops.forEach((s, i) => {
             const fallbackName = i === 0 && state.currentOrigin ? state.currentOrigin.name
                 : i === stops.length - 1 && state.currentDestination ? state.currentDestination.name : 'Stop';
-            addStop(s.lat, s.lon, s.name || fallbackName, i === 0 ? 'start' : i === stops.length - 1 ? 'end' : 'stop', true);
+            addStop(s.lat, s.lon, !isGenericStopName(s.name) ? s.name : fallbackName, i === 0 ? 'start' : i === stops.length - 1 ? 'end' : 'stop', true);
         });
         if (stops.length) {
             const fitRoute = () => {
@@ -937,6 +944,7 @@ function selectLocation(result, type = 'destination', shouldFly = true) {
             updateStop(0, lat, lon, name);
         }
 
+        updateStopsList(); // names show immediately on selection
         // Pan to show the origin
         if (shouldFly) {
             state.map.flyTo([lat, lon], 13, { duration: 1.5 });
@@ -958,6 +966,7 @@ function selectLocation(result, type = 'destination', shouldFly = true) {
             updateStop(lastIndex, lat, lon, name);
         }
 
+        updateStopsList(); // names show immediately on selection
         // Pan to location
         if (shouldFly) {
             state.map.flyTo([lat, lon], 13, { duration: 1.5 });
@@ -1113,7 +1122,7 @@ function insertionIndexFor(lat, lon) {
 }
 
 function addStop(lat, lon, name, type = 'stop', appendOnly = false) {
-    const marker = L.marker([lat, lon], { icon: stopMarkerIcon(0, 1) }).addTo(state.map);
+    const marker = L.marker([lat, lon], { icon: stopMarkerIcon(0, 1), zIndexOffset: 1000 }).addTo(state.map);
     marker.bindPopup('');
     const stop = { lat, lon, name, marker };
     const idx = (!appendOnly && type === 'stop') ? insertionIndexFor(lat, lon) : state.route.stops.length;
@@ -1183,10 +1192,13 @@ function updateStopsList() {
         const label = String.fromCharCode(65 + index);
         const type = index === 0 ? 'start' : index === state.route.stops.length - 1 && state.route.stops.length > 1 ? 'end' : '';
 
-        const displayName = stop.name
-            || (index === 0 && state.currentOrigin && state.currentOrigin.name)
-            || (index === state.route.stops.length - 1 && state.currentDestination && state.currentDestination.name)
-            || 'Stop';
+        const endpointName = index === 0
+            ? ((state.currentOrigin && state.currentOrigin.name)
+                || (state.route.stops.length === 1 && state.currentDestination && state.currentDestination.name))
+            : index === state.route.stops.length - 1
+                ? (state.currentDestination && state.currentDestination.name) : null;
+        const displayName = !isGenericStopName(stop.name) ? stop.name
+            : (!isGenericStopName(endpointName) ? endpointName : 'Stop');
         return `
       <li class="stop-item" data-index="${index}">
         <div class="stop-marker ${type}">${label}</div>

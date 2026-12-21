@@ -3012,3 +3012,11 @@ h4 {
 .plan-meta-chunk { white-space: nowrap; }
 .plan-day-summary .plan-meta-chunk { white-space: nowrap; }
 .plan-day-summary { line-height: 1.7; }
+
+/* Round 2c: type-a-stop dropdown must render above the Budget card below.
+   .glass-card creates a stacking context (backdrop-filter, z-index:1), so the
+   dropdown's own z-index cannot escape its card — raise the whole card. */
+.route-stops-card { z-index: 900 !important; overflow: visible !important; }
+.route-stops-card:hover { transform: none; }
+.stop-search { z-index: 950; }
+.stop-search .search-results { z-index: 10000 !important; }
