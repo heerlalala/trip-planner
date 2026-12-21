@@ -453,7 +453,7 @@
             try {
                 const url = await buildShareUrl();
                 const dest = bundleDestination(snapshotBundle());
-                const text = `👥 Plan our trip${dest ? ' to ' + dest.name : ''} with me on Voyage! Add your must-dos and send the link back: ${url}`;
+                const text = `Plan our trip${dest ? ' to ' + dest.name : ''} with me on Voyage! Add your must-dos and send the link back: ${url}`;
                 window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, '_blank', 'noopener');
             } catch (e) { status(e.message); }
         });

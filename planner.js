@@ -444,9 +444,15 @@
     // ----------------------------------------------------------------------
     // Route geometry
     // ----------------------------------------------------------------------
+    function meetContext() {
+        return window.VoyageMeet && window.VoyageMeet.context ? window.VoyageMeet.context() : null;
+    }
     function getAnchors() {
         if (state.route.stops.length) return state.route.stops;
-        return state.currentDestination ? [state.currentDestination] : [];
+        if (state.currentDestination) return [state.currentDestination];
+        const meet = meetContext();
+        // Meet-up Explore plans the together days in the meeting city.
+        return meet ? [{ lat: meet.lat, lon: meet.lon, name: meet.name }] : [];
     }
 
     function buildPath(latlngs) {
@@ -485,7 +491,8 @@
         const distanceKm = state.route.actualDistance || path.total;
         const durationMin = state.route.actualDuration ? state.route.actualDuration / 60 : (distanceKm / 50) * 60;
         const mode = anchors.length >= 2 && distanceKm >= 60 ? 'corridor' : 'local';
-        const requested = Math.max(1, state.trip.days || 1);
+        const meet = meetContext();
+        const requested = Math.max(1, (meet && !state.currentDestination && !state.route.stops.length ? meet.days : state.trip.days) || 1);
         const nDays = Math.min(requested, MAX_PLAN_DAYS);
         const sd = new Date(`${prefs.startDate || todayISO()}T12:00:00`);
         const startWD = (sd.getDay() + 6) % 7;
@@ -1007,6 +1014,8 @@
     function openModal() {
         closeModal();
         draft = loadPrefs();
+        const meet0 = meetContext();
+        if (meet0 && !state.currentDestination) tripStartISO = meet0.startISO || todayISO();
         draft.startDate = tripStartISO;
         const overlay = document.createElement('div');
         overlay.className = 'plan-overlay';
@@ -1015,7 +1024,7 @@
       <div class="plan-modal" role="dialog" aria-modal="true" aria-labelledby="plan-modal-title">
         <button type="button" class="plan-modal-close" data-m="close" aria-label="Close">✕</button>
         <h2 id="plan-modal-title">Let’s plan your trip</h2>
-        <p class="plan-modal-sub">Tell us who’s going and what to cover. We’ll build a timed plan along your route with real drive times.</p>
+        <p class="plan-modal-sub">${meetContext() && !state.currentDestination ? `Meet-up plan for ${esc(meetContext().name)}${meetContext().onward ? ' (then onward to ' + esc(meetContext().onward.name) + ')' : ''} — timed together days with real places.` : 'Tell us who’s going and what to cover. We’ll build a timed plan along your route with real drive times.'}</p>
         <div id="plan-modal-body"></div>
         <div class="plan-modal-actions">
           <button type="button" class="btn btn-gradient" data-m="go"><span>✨</span> Plan my trip</button>
@@ -1093,12 +1102,23 @@
     }
 
     function openTripPlanner() {
-        if (state.currentDestination && window.prefetchDestinationPlaces) {
-            window.prefetchDestinationPlaces(state.currentDestination);
+        const meet = meetContext();
+        const dest = state.currentDestination || (meet ? { lat: meet.lat, lon: meet.lon, name: meet.name } : null);
+        if (dest && window.prefetchDestinationPlaces) {
+            window.prefetchDestinationPlaces(dest);
         }
-        if (state.route.stops.length === 0 && !state.currentDestination) {
-            alert('Please select a destination first');
+        if (state.route.stops.length === 0 && !state.currentDestination && !meet) {
+            alert('Please select a destination first, or turn on Meet-up mode and pick a meeting city.');
+            const input = $('destination-search');
+            if (input) input.focus();
             return;
+        }
+        if (meet && !state.currentDestination) {
+            tripStartISO = meet.startISO || todayISO();
+            state.trip.days = Math.max(1, Math.min(30, meet.days || state.trip.days || 3));
+            const dv = $('days-value');
+            if (dv) dv.textContent = state.trip.days;
+            refreshEventsCard();
         }
         openModal();
     }
@@ -1713,6 +1733,8 @@
     }
 
     function refreshEventsCard() {
+        const ctx = eventsContext();
+        if (ctx && ctx.meetup && ctx.startISO) tripStartISO = ctx.startISO;
         const start = $('events-start');
         if (start && start.value !== tripStartISO) start.value = tripStartISO;
         renderEventLinks();
@@ -1977,8 +1999,15 @@
             } catch (e) {
                 // Nominatim fallback, term by term (cached, ~1 req/sec queue).
                 try {
-                    const fb = await searchPlacesNearTerms(spec.terms, dest, 15000, 25);
-                    list = finish(fb);
+                    // Per-term, no early break: first term "theatre" alone
+                    // filled all 12 slots in Delhi before galleries/museums
+                    // or stadiums were ever searched.
+                    const fbAll = [];
+                    for (const term of spec.terms) {
+                        try { fbAll.push(...await searchPlacesNear(term, dest, 15000, 25)); }
+                        catch (e3) { /* next term */ }
+                    }
+                    list = finish(fbAll);
                     if (!list.length) throw e;
                 } catch (e2) {
                     if (stale()) return;
@@ -2101,7 +2130,7 @@
         <div class="plan-row"><label style="flex-basis:100%">What
           <input type="text" id="add-title" maxlength="80" value="${esc(addSpec.title)}" placeholder="e.g. Jazz night, India Art Fair, Karim’s"></label></div>
         <div class="plan-row">
-          <label>Day<select id="add-day">${Array.from({ length: n }, (_, i) =>
+          <label class="add-day-label">Day<select id="add-day">${Array.from({ length: n }, (_, i) =>
               `<option value="${i}"${i === day ? ' selected' : ''}>Day ${i + 1} · ${esc(fmtDate(dayDate(i, iso)))}</option>`).join('')}</select></label>
           <label>Starts at<input type="time" id="add-time" value="${esc(addSpec.time)}"></label>
           <label>How long<select id="add-dwell">${dwellOpts.map((m) =>

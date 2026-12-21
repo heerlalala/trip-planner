@@ -82,6 +82,77 @@ async function main() {
         assert.ok(!meet.sameMeeting(example, { ...example, meeting: { name: 'Jaipur', lat: 26.91, lon: 75.78 } }));
     });
 
+
+    await check('mergeMeet: edited budget merges back, older loses, idempotent', () => {
+        const local = JSON.parse(JSON.stringify(example));
+        local.travellers[1].budget = 20000; local.travellers[1].updatedAt = 1000;
+        const incoming = JSON.parse(JSON.stringify(local));
+        incoming.travellers[1].budget = 22000; incoming.travellers[1].updatedAt = 2000;
+        incoming.updatedAt = 2000;
+        const r = meet.mergeMeet(local, incoming);
+        assert.strictEqual(r.meet.travellers.find((t) => t.name === 'Asha').budget, 22000);
+        assert.ok(r.changes.some((c) => /Asha updated their budget ₹20,000 → ₹22,000/.test(c)), r.changes);
+        assert.strictEqual(r.meet.travellers.length, 3);
+        // Idempotent: merging the same link again changes nothing.
+        const r2 = meet.mergeMeet(r.meet, incoming);
+        assert.strictEqual(r2.meet.travellers.find((t) => t.name === 'Asha').budget, 22000);
+        assert.ok(!r2.changes.some((c) => /Asha/.test(c)), r2.changes);
+        // Older incoming never overwrites newer local.
+        const older = JSON.parse(JSON.stringify(local));
+        older.travellers[1].budget = 15000; older.travellers[1].updatedAt = 500;
+        const r3 = meet.mergeMeet(r.meet, older);
+        assert.strictEqual(r3.meet.travellers.find((t) => t.name === 'Asha').budget, 22000);
+    });
+
+    await check('blank/draft traveller does not change shared split or phases data', () => {
+        const withBlank = JSON.parse(JSON.stringify(example));
+        withBlank.travellers.push({ id: 'blank', name: '', origin: null, draft: true, updatedAt: 300 });
+        withBlank.travellers.push({ id: 'half', name: 'Half', origin: null, draft: true, updatedAt: 300 });
+        const rows = meet.budgetSummary(withBlank);
+        assert.strictEqual(rows.length, 5); // draft cards stay editable, aligned
+        assert.deepStrictEqual(rows.slice(0, 3).map((r) => r.share), [10000, 10000, 10000]);
+        assert.strictEqual(rows[3].complete, false);
+        assert.strictEqual(rows[3].share, null);
+        assert.strictEqual(rows[4].complete, false);
+        // Share payload sanitize drops incomplete travellers entirely.
+        assert.strictEqual(meet.sanitizeMeet(withBlank).travellers.length, 3);
+        assert.strictEqual(meet.sanitizeMeet(withBlank, { keepIncomplete: true }).travellers.length, 5);
+        // Merge ignores incoming incomplete travellers.
+        const merged = meet.mergeMeet(example, withBlank);
+        assert.strictEqual(merged.meet.travellers.length, 3);
+    });
+
+    await check('unified road distance: OSRM km used in leg + budget', () => {
+        const rows = meet.budgetSummary(example, { heer: { km: 1323, hours: 23.5, real: true } });
+        assert.strictEqual(rows[0].leg.roadKm, 1323);
+        assert.strictEqual(rows[0].leg.roadReal, true);
+        assert.strictEqual(rows[0].leg.drivingHours, 23.5);
+        assert.strictEqual(rows[0].leg.mode, 'flight'); // transport estimate stays separate
+        assert.ok(rows[0].leg.hours < 5, 'flight hours, not driving hours');
+        const est = meet.estimateLeg(example.travellers[0].origin, example.meeting, 'flight');
+        assert.ok(est.roadKm > 1400 && !est.roadReal); // labelled estimate until OSRM lands
+    });
+
+    await check('spot quality: generic/non-retail dropped, central markets kept', () => {
+        const delhi = { lat: 28.6139, lon: 77.2090 };
+        const shopping = meet.rankSpots('shopping', [
+            { name: 'Nebula Infotech', category: 'office', type: 'it', lat: 28.55, lon: 77.25 },
+            { name: 'Market', category: 'landuse', type: 'retail', lat: 28.60, lon: 77.20 },
+            { name: 'the shopping mall', category: 'shop', type: 'mall', lat: 28.50, lon: 77.30 },
+            { name: 'Janpath Old Mini Market', category: 'amenity', type: 'marketplace', lat: 28.628, lon: 77.219 },
+            { name: 'Delhi Emporium', category: 'shop', type: 'department_store', lat: 28.628, lon: 77.219 },
+            { name: 'Raju Handicrafts', category: 'shop', type: 'gift', lat: 28.630, lon: 77.220 }
+        ], delhi);
+        assert.deepStrictEqual(shopping.map((x) => x.name).sort(),
+            ['Delhi Emporium', 'Janpath Old Mini Market', 'Raju Handicrafts']);
+        assert.ok(shopping.every((x) => x.dist < 3));
+        const food = meet.rankSpots('food', [
+            { name: 'Some Road', category: 'highway', type: 'residential', lat: 28.614, lon: 77.209 },
+            { name: 'Saravana Bhavan', category: 'amenity', type: 'restaurant', lat: 28.627, lon: 77.219, tags: { cuisine: 'indian' } }
+        ], delhi);
+        assert.deepStrictEqual(food.map((x) => x.name), ['Saravana Bhavan']);
+    });
+
     // --- Share payload v2 + v1 backward compat (group.js in a VM) --------
     await check('group payload v2 carries meet; v1 links still decode', async () => {
         const store = new Map();
@@ -131,6 +202,8 @@ async function main() {
         assert.strictEqual(decoded.m.meeting.name, 'Delhi');
         assert.strictEqual(decoded.m.travellers.length, 3);
         assert.strictEqual(decoded.m.onward.name, 'Manali');
+        assert.strictEqual(decoded.m.travellers[1].budget, 20000);
+        assert.strictEqual(decoded.m.travellers[1].updatedAt, 100);
         assert.strictEqual(decoded.w[0].title, 'Karim’s');
         console.log('   share link length:', ('https://heerlalala.github.io/trip-planner/#trip=' + encoded).length);
 

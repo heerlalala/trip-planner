@@ -21,6 +21,15 @@
         return Number.isFinite(n) ? Math.max(lo, Math.min(hi, n)) : dflt;
     };
     const isoOk = (v) => /^\d{4}-\d{2}-\d{2}$/.test(String(v || '')) ? String(v) : null;
+    const todayISO = () => {
+        const d = new Date();
+        return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    };
+    // A traveller only counts (split, phases, share payload) once they have
+    // both a name and an origin. Draft cards stay editable locally.
+    const isCompleteTraveller = (t) => !!(t && String(t.name || '').trim() && t.origin
+        && Number.isFinite(Number(t.origin.lat)) && Number.isFinite(Number(t.origin.lon)));
+    const stamp = (prev) => Math.max(Date.now(), (Number(prev) || 0) + 1);
 
     // ------------------------------------------------------------------
     // Pure helpers (unit-tested in tests/voyage.test.js)
@@ -41,15 +50,20 @@
             transport: TRANSPORTS.includes(raw.transport) ? raw.transport : 'any',
             budget: raw.budget == null || raw.budget === '' ? null : clampNum(raw.budget, 0, 10000000, null),
             notes: String(raw.notes || '').trim().slice(0, 160),
+            draft: !!raw.draft,
             updatedAt: Number(raw.updatedAt) || 0
         };
     }
 
-    function sanitizeMeet(raw) {
+    function sanitizeMeet(raw, opts) {
         if (!raw || typeof raw !== 'object') return null;
+        const keepIncomplete = !!(opts && opts.keepIncomplete);
         const meeting = slimPlace(raw.meeting);
         const travellers = (Array.isArray(raw.travellers) ? raw.travellers : [])
-            .map(sanitizeTraveller).filter((t) => t.name || t.origin).slice(0, MAX_TRAVELLERS);
+            .map(sanitizeTraveller)
+            .filter((t) => isCompleteTraveller(t)
+                || (keepIncomplete && (t.draft || t.name || t.origin)))
+            .slice(0, MAX_TRAVELLERS);
         if (!meeting && !travellers.length && !raw.enabled) return null;
         return {
             enabled: !!raw.enabled,
@@ -75,10 +89,11 @@
 
     // Rough one-way estimate by mode, mirroring the app cost estimator's
     // formulas. Always labelled an estimate in the UI; not a fare/schedule.
-    function estimateLeg(origin, dest, transport) {
+    function estimateLeg(origin, dest, transport, roadKmOverride) {
         const straight = haversineKm(origin, dest);
         if (straight == null) return null;
-        const roadKm = Math.round(straight * 1.25);
+        const roadKm = Number.isFinite(Number(roadKmOverride)) && Number(roadKmOverride) > 0
+            ? Math.round(Number(roadKmOverride)) : Math.round(straight * 1.25);
         const modes = {
             cab: { label: 'Cab / drive', cost: Math.round(roadKm * 12.5 + 350), hours: roadKm / 55 },
             train: { label: 'Train (3AC-ish)', cost: Math.round(350 + roadKm * 1.45), hours: roadKm / 55 + 1 },
@@ -93,6 +108,8 @@
         return {
             mode, label: chosen.label, cost: chosen.cost, hours: chosen.hours,
             straightKm: Math.round(straight), roadKm,
+            roadReal: Number.isFinite(Number(roadKmOverride)) && Number(roadKmOverride) > 0,
+            drivingHours: roadKm / 55,
             alternatives: Object.keys(modes).filter((k) => modes[k]).map((k) => ({
                 mode: k, label: modes[k].label, cost: modes[k].cost, hours: modes[k].hours
             }))
@@ -101,17 +118,23 @@
 
     // Per-person totals: own travel estimate + equal share of shared budget,
     // compared with their stated personal budget (null = not stated).
-    function budgetSummary(meet) {
-        const m = sanitizeMeet(meet);
+    function budgetSummary(meet, routesById) {
+        const m = sanitizeMeet(meet, { keepIncomplete: true });
         if (!m) return [];
-        const n = Math.max(1, m.travellers.length);
-        const share = m.sharedBudget != null ? Math.round(m.sharedBudget / n) : null;
+        const complete = m.travellers.filter(isCompleteTraveller);
+        const n = complete.length;
+        const share = m.sharedBudget != null && n ? Math.round(m.sharedBudget / n) : null;
         return m.travellers.map((t) => {
-            const leg = t.origin && m.meeting ? estimateLeg(t.origin, m.meeting, t.transport) : null;
+            const done = isCompleteTraveller(t);
+            const route = routesById && (routesById[t.id] || (routesById.get && routesById.get(t.id)));
+            const leg = done && m.meeting
+                ? estimateLeg(t.origin, m.meeting, t.transport, route && route.km) : null;
+            if (leg && route) leg.drivingHours = route.hours;
             const travel = leg ? leg.cost : null;
-            const total = travel == null && share == null ? null : (travel || 0) + (share || 0);
+            const total = !done || (travel == null && share == null) ? null : (travel || 0) + (share || 0);
             return {
-                id: t.id, name: t.name, travel, share, total,
+                id: t.id, name: t.name, complete: done,
+                travel, share: done ? share : null, total,
                 budget: t.budget,
                 diff: total != null && t.budget != null ? t.budget - total : null,
                 leg
@@ -123,7 +146,7 @@
     // else by normalised name; the newer updatedAt leg wins. Returns the
     // merged state plus human-readable change bits for the banner.
     function mergeMeet(localRaw, incomingRaw) {
-        const local = sanitizeMeet(localRaw);
+const local = sanitizeMeet(localRaw, { keepIncomplete: true });
         const incoming = sanitizeMeet(incomingRaw);
         if (!incoming) return { meet: local, changes: [] };
         if (!local) {
@@ -143,7 +166,10 @@
             } else if ((inc.updatedAt || 0) > (found.updatedAt || 0)) {
                 const idx = travellers.findIndex((t) => t.id === found.id);
                 travellers[idx] = { ...inc, id: found.id };
-                changes.push(`${inc.name || found.name} updated their leg/budget`);
+                const inr = (v) => v == null ? 'no budget' : '₹' + Math.round(v).toLocaleString('en-IN');
+                changes.push(found.budget !== inc.budget
+                    ? `${inc.name || found.name} updated their budget ${inr(found.budget)} → ${inr(inc.budget)}`
+                    : `${inc.name || found.name} updated their leg/budget`);
             }
         }
         const newer = (incoming.updatedAt || 0) > (local.updatedAt || 0);
@@ -163,7 +189,7 @@
             && norm(incoming.meeting.name) !== norm(local.meeting.name)) {
             changes.push(`meeting city is now ${incoming.meeting.name}`);
         }
-        return { meet: sanitizeMeet(meet), changes };
+return { meet: sanitizeMeet(meet, { keepIncomplete: true }), changes };
     }
 
     function sameMeeting(a, b) {
@@ -172,9 +198,51 @@
         return !!(ma && mb && Math.abs(ma.lat - mb.lat) < 0.05 && Math.abs(ma.lon - mb.lon) < 0.05);
     }
 
+
+    // Food/shopping quality: real retail/food venues only. Generic names
+    // ("Market", "the shopping mall") and non-retail hits (an IT office
+    // returned for "shopping mall") are dropped; no popularity is claimed.
+    const GENERIC_SPOT = /^(the )?(shopping )?(mall|market|marketplace|shopping cent(er|re)|store|shop|restaurant|cafe|café|souvenir shop|department store)$/i;
+    function isQualitySpot(kind, p) {
+        if (!p || !String(p.name || '').trim()) return false;
+        if (GENERIC_SPOT.test(String(p.name).trim())) return false;
+        const cat = p.category || p.class || '';
+        const type = p.type || '';
+        const tags = p.tags || {};
+        if (kind === 'food') {
+            return (cat === 'amenity' && /^(restaurant|cafe|fast_food|food_court)$/.test(type))
+                || /^(restaurant|cafe|fast_food|food_court)$/.test(tags.amenity || '');
+        }
+        return (cat === 'shop' && /^(mall|department_store|clothes|gift|souvenir|jewelry|shoes|bag|boutique|general|variety_store)$/.test(type))
+            || (cat === 'amenity' && type === 'marketplace')
+            || /^(mall|department_store|clothes|gift|souvenir|jewelry|shoes|bag|boutique|general|variety_store)$/.test(tags.shop || '')
+            || tags.amenity === 'marketplace';
+    }
+    function rankSpots(kind, list, centre) {
+        const seen = new Set();
+        return (list || []).filter((p) => isQualitySpot(kind, p)
+            && Number.isFinite(Number(p.lat)) && Number.isFinite(Number(p.lon)))
+            .map((p) => {
+                const dist = Number.isFinite(p.dist) ? p.dist : haversineKm(centre, p);
+                const tags = p.tags || {};
+                const bonus = Math.min(0.5,
+                    (tags.cuisine ? 0.15 : 0) + (tags.website || tags['contact:website'] ? 0.15 : 0)
+                    + (tags.opening_hours ? 0.1 : 0)
+                    + ((p.type === 'marketplace' || p.type === 'department_store' || p.type === 'mall') ? 0.2 : 0));
+                return { ...p, dist, score: dist - bonus * 0.3 };
+            })
+            .filter((p) => {
+                const key = `${norm(p.name)}|${Number(p.lat).toFixed(3)}|${Number(p.lon).toFixed(3)}`;
+                if (seen.has(key)) return false;
+                seen.add(key); return true;
+            })
+            .sort((a, b) => a.score - b.score || a.dist - b.dist)
+            .slice(0, 8);
+    }
+
     const pure = {
         sanitizeMeet, sanitizeTraveller, slimPlace, haversineKm, estimateLeg,
-        budgetSummary, mergeMeet, sameMeeting, MAX_TRAVELLERS
+        budgetSummary, mergeMeet, sameMeeting, isCompleteTraveller, isQualitySpot, rankSpots, todayISO, MAX_TRAVELLERS
     };
     if (typeof document === 'undefined') {
         if (typeof module !== 'undefined' && module.exports) module.exports = pure;
@@ -195,16 +263,50 @@
     };
 
     let meet = null;
-    try { meet = sanitizeMeet(JSON.parse(localStorage.getItem(MEET_KEY))); } catch (e) { meet = null; }
+    try { meet = sanitizeMeet(JSON.parse(localStorage.getItem(MEET_KEY)), { keepIncomplete: true }); } catch (e) { meet = null; }
     const legRoutes = new Map(); // travellerId|onward -> {km, hours, real}
     let spotResults = [];
     let spotKind = '';
+    let meetMapLayer = null;
+    let lastMeetMapSig = '';
+    const spotCache = new Map();
 
     function ensureMeet() {
         if (!meet) {
-            meet = sanitizeMeet({ enabled: true, days: 3, travellers: [], updatedAt: Date.now() });
+            meet = sanitizeMeet({ enabled: true, days: 3, startISO: todayISO(), travellers: [], updatedAt: Date.now() },
+                { keepIncomplete: true });
         }
+        if (meet.enabled && !meet.startISO) meet.startISO = todayISO();
         return meet;
+    }
+    // Flush any not-yet-committed form edits (typing a budget then tapping
+    // Copy share link may not fire 'change' first) and stamp travellers
+    // whose fields actually changed, monotonically, so merge-back wins.
+    function flushFromDom() {
+        if (!meet) return;
+        const start = $('meet-start');
+        if (start && isoOk(start.value)) meet.startISO = start.value;
+        const days = $('meet-days');
+        if (days && days.value) meet.days = Math.round(clampNum(days.value, 1, 30, meet.days || 3));
+        const shared = $('meet-shared-budget');
+        if (shared) meet.sharedBudget = shared.value === '' ? null : clampNum(shared.value, 0, 10000000, null);
+        document.querySelectorAll('[data-traveller]').forEach((wrap) => {
+            const t = meet.travellers.find((x) => x.id === wrap.dataset.traveller);
+            if (!t) return;
+            const before = JSON.stringify([t.name, t.budget, t.transport, t.arrivalDate, t.arrivalTime, t.notes]);
+            wrap.querySelectorAll('[data-meet-field]').forEach((el) => {
+                const f = el.dataset.meetField;
+                if (f === 'budget') t.budget = el.value === '' ? null : clampNum(el.value, 0, 10000000, null);
+                else if (f === 'name') t.name = el.value.trim().slice(0, 30);
+                else if (f === 'arrivalDate') t.arrivalDate = isoOk(el.value);
+                else t[f] = el.value;
+            });
+            if (JSON.stringify([t.name, t.budget, t.transport, t.arrivalDate, t.arrivalTime, t.notes]) !== before) {
+                t.updatedAt = stamp(t.updatedAt);
+                if (isCompleteTraveller(t)) t.draft = false;
+            }
+        });
+        persist(false);
     }
     function persist(touch) {
         if (touch && meet) meet.updatedAt = Date.now();
@@ -247,11 +349,11 @@
         try {
             const ctrl = new AbortController();
             const timer = setTimeout(() => ctrl.abort(), 6000);
-            const res = await fetch(`https://router.project-osrm.org/route/v1/driving/${from.lon},${from.lat};${to.lon},${to.lat}?overview=false`, { signal: ctrl.signal });
+            const res = await fetch(`https://router.project-osrm.org/route/v1/driving/${from.lon},${from.lat};${to.lon},${to.lat}?overview=simplified&geometries=geojson`, { signal: ctrl.signal });
             clearTimeout(timer);
             const data = await res.json();
             const route = data && data.routes && data.routes[0];
-            if (route) out = { km: Math.round(route.distance / 1000), hours: route.duration / 3600, real: true };
+            if (route) out = { km: Math.round(route.distance / 1000), hours: route.duration / 3600, real: true, coords: route.geometry && route.geometry.coordinates ? route.geometry.coordinates.map((c) => [c[1], c[0]]) : null };
         } catch (e) { /* estimate fallback below */ }
         if (!out) {
             const straight = haversineKm(from, to);
@@ -294,7 +396,8 @@
           </div>
           <input type="text" data-meet-field="notes" value="${esc(t.notes)}" maxlength="160"
             placeholder="Notes (optional): lands late, vegetarian, wants shopping…" aria-label="Traveller notes">
-          ${leg ? `<div class="ev-sub">🧭 ${esc(t.origin.name)} → ${esc(meet.meeting.name)} · about ${leg.roadKm.toLocaleString('en-IN')} km by road (est.) · ${esc(leg.label)} about ${fmtHours(leg.hours)} · ${inr(leg.cost)} est.</div>` : ''}
+          ${leg ? `<div class="ev-sub">🧭 ${esc(t.origin.name)} → ${esc(meet.meeting.name)} · road route ${leg.roadKm.toLocaleString('en-IN')} km${leg.roadReal ? '' : ' (estimate)'} · about ${fmtHours(leg.drivingHours)} driving · ${esc(leg.label)} about ${fmtHours(leg.hours)} · ${inr(leg.cost)} est.</div>` : ''}
+          ${summary && !summary.complete ? '<div class="ev-sub">✏️ Draft — add a name and origin city to count in the shared split and phases.</div>' : ''}
           ${budgetLine}
         </div>`;
     }
@@ -317,14 +420,15 @@
         setVal('meet-onward-input', meet.onward ? meet.onward.name : '');
         setVal('meet-onward-days', meet.onwardDays || '');
 
-        const summaries = budgetSummary(meet);
+const summaries = budgetSummary(meet, routesById());
         const list = $('meet-travellers');
         if (list) {
             list.innerHTML = meet.travellers.length
                 ? meet.travellers.map((t, i) => travellerCard(t, summaries[i])).join('')
                 : '<div class="craving-msg">No travellers yet. Add yourself, then share the link — friends add their own city and budget.</div>';
         }
-        renderPhases(summaries);
+renderPhases(summaries);
+        drawMeetMap();
     }
 
     function renderPhases(summaries) {
@@ -332,19 +436,21 @@
         if (!box || !meet) return;
         const m = meet;
         const city = m.meeting ? m.meeting.name : 'the meeting city';
-        const arrive = m.travellers.length ? m.travellers.map((t, i) => {
+        const complete = m.travellers.filter(isCompleteTraveller);
+        const arrive = complete.length ? complete.map((t) => {
+            const i = m.travellers.indexOf(t);
             const s = summaries[i];
             const route = t.origin && m.meeting ? legRoutes.get(
                 `${t.origin.lat.toFixed(3)},${t.origin.lon.toFixed(3)}>${m.meeting.lat.toFixed(3)},${m.meeting.lon.toFixed(3)}`) : null;
             return `<div class="ev-row"><div class="ev-main">
               <div class="ev-name">🧍 ${esc(t.name || 'Traveller')}${t.origin ? ` · ${esc(t.origin.name)} → ${esc(city)}` : ' · origin not set'}</div>
               <div class="ev-sub">${t.arrivalDate ? `Arrives ${esc(t.arrivalDate)}${t.arrivalTime ? ' ' + esc(t.arrivalTime) : ''} · ` : ''}`
-                + `${route ? `${route.km.toLocaleString('en-IN')} km · about ${fmtHours(route.hours)} driving${route.real ? '' : ' (estimate)'}` : (s && s.leg ? `about ${s.leg.roadKm.toLocaleString('en-IN')} km by road (estimate)` : '')}`
+                + `${s && s.leg ? `road route ${s.leg.roadKm.toLocaleString('en-IN')} km${s.leg.roadReal ? '' : ' (estimate)'} · about ${fmtHours(s.leg.drivingHours)} driving · ${esc(s.leg.label)} about ${fmtHours(s.leg.hours)}` : ''}`
                 + `${s && s.travel != null ? ` · travel ${inr(s.travel)} est.` : ''}</div></div></div>`;
         }).join('') : '<div class="craving-msg">Add travellers above — each leg shows here.</div>';
 
-        const share = m.sharedBudget != null && m.travellers.length
-            ? `${inr(m.sharedBudget)} shared budget · ${inr(Math.round(m.sharedBudget / m.travellers.length))} per person`
+        const share = m.sharedBudget != null && complete.length
+            ? `${inr(m.sharedBudget)} shared budget · ${inr(Math.round(m.sharedBudget / complete.length))} per person (${complete.length} traveller${complete.length > 1 ? 's' : ''})`
             : 'No shared budget set yet — add one above so everyone sees their share.';
         const onward = m.onward
             ? `<div class="ev-sub">Then together: ${esc(city)} → ${esc(m.onward.name)}${m.onwardDays ? ` · ${m.onwardDays} day${m.onwardDays > 1 ? 's' : ''} there` : ''} after ${m.days} day${m.days > 1 ? 's' : ''} in ${esc(city)}. <span data-meet-onward-route>Route estimate loading…</span></div>`
@@ -355,10 +461,10 @@
           <div class="events-block"><div class="events-block-title">2 · Together in ${esc(city)}${m.startISO ? ` · from ${esc(m.startISO)}` : ''} · ${m.days} day${m.days > 1 ? 's' : ''}</div>
             <div class="ev-sub">${esc(share)} Estimates only — check real fares/tickets before booking.</div>
             <div class="meet-row">
-              <button type="button" class="craving-go" data-meet-spots="food">🍽️ Top food spots</button>
-              <button type="button" class="craving-go" data-meet-spots="shopping">🛍️ Top shopping spots</button>
+              <button type="button" class="craving-go" data-meet-spots="food">🍽️ Nearby food spots</button>
+              <button type="button" class="craving-go" data-meet-spots="shopping">🛍️ Nearby shopping spots</button>
             </div>
-            <div class="ev-sub">Real places from map data near the centre, nearest first — no ratings are shown, so check reviews before you go.</div>
+            <div class="ev-sub">Real places from map data near the centre, nearest first. No ratings in the data, so these are nearby spots, not a popularity ranking — check reviews before you go.</div>
             <div class="events-results" id="meet-spots"></div>
             <div class="ev-sub">🎫 Events for these dates are in “Happening on your dates” below — it follows the meeting city + shared dates in meet-up mode.</div>
           </div>
@@ -380,47 +486,124 @@
                 }));
             }
         }
-        if (pending) Promise.all(jobs).then(() => renderPhases(budgetSummary(meet))).catch(() => {});
+        if (pending) Promise.all(jobs).then(() => render()).catch(() => {});
+    }
+
+
+    // Meet-up map layer: origin pins -> meeting city -> onward, with road
+    // geometry when OSRM has answered (straight dashed line until then).
+    // Refits only when the meet-up signature changes, never on budget edits
+    // or while the user is panning around.
+    function drawMeetMap() {
+        const map = window.VoyageMap && window.VoyageMap.getMap ? window.VoyageMap.getMap() : null;
+        if (!map || typeof L === 'undefined') return;
+        if (!meet || !meet.enabled || !meet.meeting) {
+            if (meetMapLayer) { map.removeLayer(meetMapLayer); meetMapLayer = null; lastMeetMapSig = ''; }
+            return;
+        }
+        const complete = meet.travellers.filter(isCompleteTraveller);
+        const sig = [meet.meeting.lat, meet.meeting.lon,
+            ...complete.map((t) => `${t.id}:${t.origin.lat},${t.origin.lon}`),
+            meet.onward ? `${meet.onward.lat},${meet.onward.lon}` : ''].join('|');
+        const routeSig = sig + '|' + complete.map((t) => {
+            const r = legRoutes.get(`${t.origin.lat.toFixed(3)},${t.origin.lon.toFixed(3)}>${meet.meeting.lat.toFixed(3)},${meet.meeting.lon.toFixed(3)}`);
+            return r && r.coords ? 'road' : 'est';
+        }).join(',');
+        if (routeSig === lastMeetMapSig && meetMapLayer) return;
+        const fit = sig !== lastMeetMapSig.split('|road')[0] && !lastMeetMapSig.startsWith(sig);
+        lastMeetMapSig = routeSig;
+        if (meetMapLayer) map.removeLayer(meetMapLayer);
+        meetMapLayer = L.layerGroup().addTo(map);
+        const pin = (place, label, color) => L.marker([place.lat, place.lon], {
+            icon: L.divIcon({
+                className: 'meet-pin-icon',
+                html: `<div class="meet-pin" style="background:${color}">${label}</div>`,
+                iconSize: [34, 34], iconAnchor: [17, 17]
+            }), zIndexOffset: 900
+        }).bindPopup(`<strong>${esc(place.name)}</strong>`).addTo(meetMapLayer);
+        const pts = [[meet.meeting.lat, meet.meeting.lon]];
+        pin(meet.meeting, '★', '#f59e0b');
+        complete.forEach((t, i) => {
+            pin(t.origin, String.fromCharCode(65 + i), '#6366f1');
+            pts.push([t.origin.lat, t.origin.lon]);
+            const r = legRoutes.get(`${t.origin.lat.toFixed(3)},${t.origin.lon.toFixed(3)}>${meet.meeting.lat.toFixed(3)},${meet.meeting.lon.toFixed(3)}`);
+            L.polyline(r && r.coords ? r.coords : [[t.origin.lat, t.origin.lon], [meet.meeting.lat, meet.meeting.lon]],
+                { color: '#6366f1', weight: 3, opacity: 0.75, dashArray: r && r.coords ? null : '6 8' })
+                .bindPopup(`${esc(t.name)}: ${esc(t.origin.name)} → ${esc(meet.meeting.name)}`)
+                .addTo(meetMapLayer);
+            if (!r) osrmLeg(t.origin, meet.meeting).then(() => drawMeetMap()).catch(() => {});
+        });
+        if (meet.onward) {
+            pin(meet.onward, '⛰', '#10b981');
+            pts.push([meet.onward.lat, meet.onward.lon]);
+            const r = legRoutes.get(`${meet.meeting.lat.toFixed(3)},${meet.meeting.lon.toFixed(3)}>${meet.onward.lat.toFixed(3)},${meet.onward.lon.toFixed(3)}`);
+            L.polyline(r && r.coords ? r.coords : [[meet.meeting.lat, meet.meeting.lon], [meet.onward.lat, meet.onward.lon]],
+                { color: '#10b981', weight: 3, opacity: 0.8, dashArray: r && r.coords ? null : '6 8' })
+                .bindPopup(`${esc(meet.meeting.name)} → ${esc(meet.onward.name)} together`)
+                .addTo(meetMapLayer);
+            if (!r) osrmLeg(meet.meeting, meet.onward).then(() => drawMeetMap()).catch(() => {});
+        }
+        if (fit && pts.length > 1) {
+            map.stop();
+            map.invalidateSize({ pan: false });
+            map.fitBounds(L.latLngBounds(pts).pad(0.15), { animate: false, padding: [30, 30] });
+        }
     }
 
     async function searchSpots(kind) {
         const box = $('meet-spots');
         if (!meet || !meet.meeting) { status('Pick the meeting city first.'); return; }
         spotKind = kind;
-        const terms = kind === 'food' ? ['restaurant', 'cafe'] : ['shopping mall', 'market'];
-        if (box) box.innerHTML = `<div class="craving-msg"><span class="spinner"></span> Finding real ${kind} spots near ${esc(meet.meeting.name)}…</div>`;
-        const c = meet.meeting, d = 0.18;
-        const viewbox = `${c.lon - d},${c.lat + d},${c.lon + d},${c.lat - d}`;
-        const found = [];
-        for (const term of terms) {
-            try {
-                const res = await fetch(`https://nominatim.openstreetmap.org/search?format=jsonv2&q=${encodeURIComponent(term)}`
-                    + `&limit=15&viewbox=${viewbox}&bounded=1`);
-                const data = await res.json();
-                if (Array.isArray(data)) {
-                    for (const it of data) {
-                        const name = it.name || String(it.display_name || '').split(',')[0].trim();
-                        const lat = Number(it.lat), lon = Number(it.lon);
-                        if (name && Number.isFinite(lat) && Number.isFinite(lon)) {
-                            found.push({ name, lat, lon, addr: String(it.display_name || ''), dist: haversineKm(c, { lat, lon }) });
+        const c = meet.meeting;
+        const cacheKey = `${kind}|${c.lat.toFixed(3)},${c.lon.toFixed(3)}`;
+        if (box) box.innerHTML = `<div class="craving-msg"><span class="spinner"></span> Finding real ${kind} spots near ${esc(c.name)} centre…</div>`;
+        if (spotCache.has(cacheKey)) {
+            spotResults = spotCache.get(cacheKey);
+        } else {
+            // Small viewbox first: Nominatim relevance in a huge box returns
+            // far/generic hits (an IT office for "shopping mall"); a tight
+            // box around the centre returns central markets/restaurants.
+            // Widen only if quality results are thin. Category/type filters
+            // in rankSpots drop non-retail and generic names.
+            const terms = kind === 'food'
+                ? ['restaurant', 'cafe']
+                : ['marketplace', 'department store', 'gift shop', 'clothes shop'];
+            let found = [];
+            for (const d of [0.045, 0.09, 0.18]) {
+                const viewbox = `${c.lon - d},${c.lat + d},${c.lon + d},${c.lat - d}`;
+                for (const term of terms) {
+                    try {
+                        const res = await fetch(`https://nominatim.openstreetmap.org/search?format=jsonv2&extratags=1&q=${encodeURIComponent(term)}`
+                            + `&limit=20&viewbox=${viewbox}&bounded=1`);
+                        const data = await res.json();
+                        if (Array.isArray(data)) {
+                            for (const it of data) {
+                                const name = it.name || String(it.display_name || '').split(',')[0].trim();
+                                const lat = Number(it.lat), lon = Number(it.lon);
+                                if (name && Number.isFinite(lat) && Number.isFinite(lon)) {
+                                    found.push({
+                                        name, lat, lon, addr: String(it.display_name || ''),
+                                        category: it.category || it.class || '', type: it.type || '',
+                                        tags: it.extratags || {}, dist: haversineKm(c, { lat, lon })
+                                    });
+                                }
+                            }
                         }
-                    }
+                    } catch (e) { /* try next term */ }
                 }
-            } catch (e) { /* try next term */ }
+                if (rankSpots(kind, found, c).length >= 5) break;
+            }
+            spotResults = rankSpots(kind, found, c);
+            spotCache.set(cacheKey, spotResults);
         }
-        const seen = new Set();
-        spotResults = found.sort((a, b) => a.dist - b.dist).filter((p) => {
-            const key = `${norm(p.name)}|${p.lat.toFixed(3)}|${p.lon.toFixed(3)}`;
-            if (seen.has(key)) return false;
-            seen.add(key); return true;
-        }).slice(0, 8);
         if (!box) return;
-        box.innerHTML = spotResults.length ? spotResults.map((p, i) =>
+        box.innerHTML = (spotResults.length ? spotResults.map((p, i) =>
             `<div class="ev-row"><div class="ev-main"><div class="ev-name">${kind === 'food' ? '🍽️' : '🛍️'} ${esc(p.name)}</div>
-             <div class="ev-sub">${p.dist < 1 ? Math.round(p.dist * 1000) + ' m' : p.dist.toFixed(1) + ' km'} from centre</div></div>
+             <div class="ev-sub">${p.dist < 1 ? Math.round(p.dist * 1000) + ' m' : p.dist.toFixed(1) + ' km'} from centre${p.type ? ' · ' + esc(String(p.type).replace(/_/g, ' ')) : ''}</div></div>
              <div class="ev-actions"><button type="button" data-meet-spot-wish="${i}">➕ Wishlist</button>
              <button type="button" data-meet-spot-add="${i}">➕ Itinerary</button></div></div>`).join('')
-            : '<div class="craving-msg">No spots found in the map data nearby right now. Try the group wishlist search instead.</div>';
+            : '<div class="craving-msg">No quality spots found in the map data nearby right now — the data here is thin. Try the group wishlist search instead.</div>')
+            + '<div class="ev-sub">Nearby real places from OpenStreetMap, nearest first — no ratings in the data, so check reviews before you go.</div>';
     }
 
     function citySearchUI(inputId, resultsId, onPick) {
@@ -440,11 +623,31 @@
     }
 
     function syncEventsContext() {
+        if (meet && meet.enabled) {
+            if (!meet.startISO) meet.startISO = todayISO();
+            if (window.VoyagePlanner && window.VoyagePlanner.setTripStart) {
+                window.VoyagePlanner.setTripStart(meet.startISO);
+                return;
+            }
+        }
         if (window.VoyagePlanner && window.VoyagePlanner.refreshEventsCard) {
             window.VoyagePlanner.refreshEventsCard();
         }
     }
+    function routesById() {
+        const out = {};
+        if (!meet || !meet.meeting) return out;
+        for (const t of meet.travellers) {
+            if (!t.origin) continue;
+            const r = legRoutes.get(`${t.origin.lat.toFixed(3)},${t.origin.lon.toFixed(3)}>${meet.meeting.lat.toFixed(3)},${meet.meeting.lon.toFixed(3)}`);
+            if (r) out[t.id] = r;
+        }
+        return out;
+    }
 
+    function ensureMeetDate() {
+        if (meet && meet.enabled && !meet.startISO) { meet.startISO = todayISO(); persist(false); }
+    }
     function init() {
         const card = $('meet-card');
         if (!card) return;
@@ -482,14 +685,15 @@
                 status(`${name} is already in the traveller list — edit your leg there.`);
                 return;
             }
-            meet.travellers.push(sanitizeTraveller({ name, updatedAt: Date.now() }));
+            meet.travellers.push(sanitizeTraveller({ name, draft: true, updatedAt: Date.now() }));
             persist(true); render();
             status(`Added ${name}. Now search your origin city and set your budget.`);
         });
         $('meet-add-traveller').addEventListener('click', () => {
             ensureMeet();
             if (meet.travellers.length >= MAX_TRAVELLERS) { status(`Up to ${MAX_TRAVELLERS} travellers in one link.`); return; }
-            meet.travellers.push(sanitizeTraveller({ updatedAt: Date.now() }));
+            meet.travellers.push(sanitizeTraveller({ draft: true, updatedAt: Date.now() }));
+            status('Draft traveller added — they only count in the split once they have a name and origin city.');
             persist(true); render();
         });
         $('meet-example').addEventListener('click', () => {
@@ -497,12 +701,12 @@
             meet = sanitizeMeet({
                 enabled: true,
                 meeting: { name: 'Delhi', lat: 28.6139, lon: 77.2090 },
-                startISO: meet && meet.startISO, days: 3, sharedBudget: 30000,
+                startISO: (meet && meet.startISO) || todayISO(), days: 3, sharedBudget: 30000,
                 onward: { name: 'Manali', lat: 32.2396, lon: 77.1887 }, onwardDays: 3,
                 travellers: [
-                    { name: 'Heer', origin: { name: 'Mumbai', lat: 19.0760, lon: 72.8777 }, transport: 'flight', budget: 25000, updatedAt: Date.now() },
-                    { name: 'Friend (Bengaluru)', origin: { name: 'Bengaluru', lat: 12.9716, lon: 77.5946 }, transport: 'flight', budget: 20000, updatedAt: Date.now() },
-                    { name: 'Friend (Hyderabad)', origin: { name: 'Hyderabad', lat: 17.3850, lon: 78.4867 }, transport: 'any', budget: 18000, updatedAt: Date.now() }
+                    { name: 'Heer', origin: { name: 'Mumbai', lat: 19.0760, lon: 72.8777 }, transport: 'flight', budget: 25000, arrivalDate: (meet && meet.startISO) || todayISO(), updatedAt: Date.now() },
+                    { name: 'Friend (Bengaluru)', origin: { name: 'Bengaluru', lat: 12.9716, lon: 77.5946 }, transport: 'flight', budget: 20000, arrivalDate: (meet && meet.startISO) || todayISO(), updatedAt: Date.now() },
+                    { name: 'Friend (Hyderabad)', origin: { name: 'Hyderabad', lat: 17.3850, lon: 78.4867 }, transport: 'any', budget: 18000, arrivalDate: (meet && meet.startISO) || todayISO(), updatedAt: Date.now() }
                 ],
                 updatedAt: Date.now()
             });
@@ -510,6 +714,22 @@
             status('Example loaded: Mumbai + Bengaluru + Hyderabad → meet in Delhi → Manali together. Edit names, budgets and dates, then copy the share link.');
         });
 
+        // Stamp edits on input too: typing a budget then tapping Copy share
+        // link / hearting must not lose the edit if 'change' never fires.
+        card.addEventListener('input', (e) => {
+            const wrap = e.target.closest('[data-traveller]');
+            const field = e.target.dataset && e.target.dataset.meetField;
+            if (!wrap || !field || !meet) return;
+            const t = meet.travellers.find((x) => x.id === wrap.dataset.traveller);
+            if (!t) return;
+            if (field === 'budget') t.budget = e.target.value === '' ? null : clampNum(e.target.value, 0, 10000000, null);
+            else if (field === 'name') t.name = e.target.value.trim().slice(0, 30);
+            else if (field === 'arrivalDate') t.arrivalDate = isoOk(e.target.value);
+            else t[field] = e.target.value;
+            t.updatedAt = stamp(t.updatedAt);
+            if (isCompleteTraveller(t)) t.draft = false;
+            persist(true);
+        });
         card.addEventListener('change', (e) => {
             const wrap = e.target.closest('[data-traveller]');
             const field = e.target.dataset && e.target.dataset.meetField;
@@ -520,7 +740,8 @@
             else if (field === 'name') t.name = e.target.value.trim().slice(0, 30);
             else if (field === 'arrivalDate') t.arrivalDate = isoOk(e.target.value);
             else t[field] = e.target.value;
-            t.updatedAt = Date.now();
+            t.updatedAt = stamp(t.updatedAt);
+            if (isCompleteTraveller(t)) t.draft = false;
             persist(true); render();
         });
         card.addEventListener('click', (e) => {
@@ -545,7 +766,7 @@
                     box.querySelectorAll('[data-meet-origin-pick]').forEach((btn) => {
                         btn.addEventListener('click', () => {
                             const t = meet.travellers.find((x) => x.id === travellerId);
-                            if (t) { t.origin = slimPlace(results[Number(btn.dataset.meetOriginPick)]); t.updatedAt = Date.now(); }
+                            if (t) { t.origin = slimPlace(results[Number(btn.dataset.meetOriginPick)]); t.updatedAt = stamp(t.updatedAt); if (isCompleteTraveller(t)) t.draft = false; }
                             persist(true); render();
                         });
                     });
@@ -580,12 +801,15 @@
             }
         });
 
+ensureMeetDate();
         render();
+        syncEventsContext();
     }
 
     window.VoyageMeet = Object.assign({}, pure, {
-        getState: () => (meet ? sanitizeMeet(meet) : null),
-        setState: (state) => { meet = sanitizeMeet(state); persist(false); render(); syncEventsContext(); },
+        getState: () => { flushFromDom(); return meet ? sanitizeMeet(meet, { keepIncomplete: true }) : null; },
+        flushFromDom,
+        setState: (state) => { meet = sanitizeMeet(state, { keepIncomplete: true }); if (meet && meet.enabled && !meet.startISO) meet.startISO = todayISO(); persist(false); render(); syncEventsContext(); },
         clear: () => { meet = null; persist(false); render(); syncEventsContext(); },
         mergeIncoming: (incoming) => {
             const result = mergeMeet(meet, incoming);
@@ -596,7 +820,9 @@
         // Events/Explore context: meeting city + shared dates in meet-up mode.
         context: () => (meet && meet.enabled && meet.meeting)
             ? { lat: meet.meeting.lat, lon: meet.meeting.lon, name: meet.meeting.name,
-                startISO: meet.startISO, days: meet.days }
+                startISO: meet.startISO || todayISO(), days: meet.days,
+                onward: meet.onward || null, onwardDays: meet.onwardDays || 0,
+                travellers: meet.travellers.filter(isCompleteTraveller) }
             : null,
         render
     });

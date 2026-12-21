@@ -1437,9 +1437,13 @@ async function explorePlaces() {
 }
 
 async function explorePlacesInner(myToken) {
-    // Need at least one destination
-    if (state.route.stops.length === 0 && !state.currentDestination) {
-        alert('Please select a destination first');
+    // Meet-up mode: Explore follows the meeting city (+ onward) even when
+    // From/To are empty. Never a silent no-op.
+    const meetCtx = window.VoyageMeet && window.VoyageMeet.context ? window.VoyageMeet.context() : null;
+    if (state.route.stops.length === 0 && !state.currentDestination && !meetCtx) {
+        alert('Please select a destination first, or turn on Meet-up mode and pick a meeting city.');
+        const destInput = document.getElementById('destination-search');
+        if (destInput) destInput.focus();
         return;
     }
 
@@ -1474,6 +1478,10 @@ async function explorePlacesInner(myToken) {
         }
     } else if (state.currentDestination) {
         searchPoints = [state.currentDestination];
+    } else if (meetCtx) {
+        searchPoints = [{ lat: meetCtx.lat, lon: meetCtx.lon, name: meetCtx.name }];
+        if (meetCtx.onward) searchPoints.push(meetCtx.onward);
+        if (window.prefetchDestinationPlaces) prefetchDestinationPlaces(searchPoints[0]);
     }
 
     try {
@@ -2878,6 +2886,7 @@ function applyTripData(data) {
     notifyRouteChanged();
     return true;
 }
+window.VoyageMap = { getMap: () => state.map };
 window.VoyageTrip = {
     snapshot: collectTripData,
     apply: applyTripData,
