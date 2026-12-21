@@ -321,6 +321,9 @@ function initMap() {
     if (!hasSavedTrip && navigator.geolocation) {
         navigator.geolocation.getCurrentPosition(
             (position) => {
+                // A late geolocation answer must never override a trip the
+                // user has already started selecting.
+                if (state.currentOrigin || state.currentDestination || state.route.stops.length) return;
                 const { latitude, longitude } = position.coords;
                 state.map.setView([latitude, longitude], 12);
             },
@@ -935,10 +938,43 @@ function hideSearchResults(type = 'destination') {
 // Once both ends of the trip are set, frame the whole A-B route instead of
 // staying zoomed on whichever city was picked last. Only called from a fresh
 // origin/destination selection, so it never fights later user pan/zoom.
+//
+// Why not a plain animated fitBounds? On a fresh selection it races the
+// origin flyTo (1.5s) and the animated fitBounds inside updateRoute():
+// Leaflet silently drops a setView while a zoom animation is running
+// (_tryAnimatedZoom returns true without moving), and a still-running
+// fly/pan frame can land after the fit — so the map ended up zoomed on
+// the destination with A off-screen. Framing therefore has to be
+// authoritative: stop any in-flight animation, fit instantly, then
+// re-fit once layout/OSRM settle (same trick restoreTripState uses,
+// which framed correctly). The deferred re-fits are cancelled the
+// moment the user drags/scrolls/touches the map.
+let routeFitToken = 0;
+function frameRouteBoundsNow() {
+    if (!state.map || state.route.stops.length < 2) return false;
+    state.map.stop(); // kill any flyTo/pan still in flight
+    state.map.invalidateSize({ pan: false });
+    const b = L.latLngBounds(state.route.stops.map(s => [s.lat, s.lon]));
+    state.map.fitBounds(b.pad(0.15), { animate: false, padding: [30, 30] });
+    return true;
+}
 function fitRouteBoundsIfComplete() {
     if (!state.currentOrigin || !state.currentDestination || state.route.stops.length < 2) return false;
-    const b = L.latLngBounds(state.route.stops.map(s => [s.lat, s.lon]));
-    state.map.fitBounds(b.pad(0.15));
+    if (!frameRouteBoundsNow()) return false;
+    const token = ++routeFitToken;
+    const container = state.map.getContainer();
+    const cancel = () => { if (routeFitToken === token) routeFitToken++; cleanup(); };
+    const cleanup = () => {
+        state.map.off('dragstart', cancel);
+        container.removeEventListener('wheel', cancel);
+        container.removeEventListener('touchstart', cancel);
+    };
+    state.map.on('dragstart', cancel);
+    container.addEventListener('wheel', cancel, { passive: true });
+    container.addEventListener('touchstart', cancel, { passive: true });
+    const refit = () => { if (routeFitToken === token) frameRouteBoundsNow(); };
+    requestAnimationFrame(refit);
+    setTimeout(() => { refit(); cleanup(); }, 400);
     return true;
 }
 
@@ -1293,8 +1329,11 @@ async function updateRoute() {
         className: 'route-line-animated'
     }).addTo(state.map);
 
-    // Fit map to show entire route
-    state.map.fitBounds(state.route.polyline.getBounds().pad(0.1));
+    // Fit map to show entire route. Instant + stop() first: an animated
+    // fit here races the origin flyTo and the selection fit, and Leaflet
+    // drops setView calls made while a zoom animation is running.
+    state.map.stop();
+    state.map.fitBounds(state.route.polyline.getBounds().pad(0.1), { animate: false, padding: [30, 30] });
 
     // Try OSRM routing
     const osrmData = await getOSRMRoute(latlngs, controller.signal);
