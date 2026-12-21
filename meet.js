@@ -30,6 +30,34 @@
     const isCompleteTraveller = (t) => !!(t && String(t.name || '').trim() && t.origin
         && Number.isFinite(Number(t.origin.lat)) && Number.isFinite(Number(t.origin.lon)));
     const stamp = (prev) => Math.max(Date.now(), (Number(prev) || 0) + 1);
+    // Budget fields are authoritative as typed: digits only, so "22,000",
+    // "₹22000" and 22000 all mean exactly 22000 — never an append/concat
+    // of the old value, never a summary/total. Empty means not stated.
+    function parseBudgetInput(v) {
+        if (v == null || v === '') return null;
+        if (typeof v === 'number') return Number.isFinite(v) ? clampNum(Math.round(v), 0, 10000000, null) : null;
+        const digits = String(v).replace(/[^0-9]/g, '');
+        if (!digits) return null;
+        return clampNum(parseInt(digits, 10), 0, 10000000, null);
+    }
+    // One traveller field edit (typed in the card or flushed from DOM):
+    // replaces the field, stamps monotonically, keeps the stable id.
+    function applyTravellerEdit(t, field, value, now) {
+        if (!t) return t;
+        const before = JSON.stringify([t.name, t.budget, t.transport, t.arrivalDate, t.arrivalTime, t.notes]);
+        if (field === 'budget') t.budget = parseBudgetInput(value);
+        else if (field === 'name') t.name = String(value || '').trim().slice(0, 30);
+        else if (field === 'arrivalDate') t.arrivalDate = isoOk(value);
+        else if (field === 'transport') t.transport = TRANSPORTS.includes(value) ? value : 'any';
+        else if (field === 'arrivalTime') t.arrivalTime = /^\d{2}:\d{2}$/.test(value || '') ? value : '';
+        else if (field === 'notes') t.notes = String(value || '').trim().slice(0, 160);
+        else return t;
+        if (JSON.stringify([t.name, t.budget, t.transport, t.arrivalDate, t.arrivalTime, t.notes]) !== before) {
+            t.updatedAt = Math.max(Number(now) || Date.now(), (Number(t.updatedAt) || 0) + 1);
+            if (isCompleteTraveller(t)) t.draft = false;
+        }
+        return t;
+    }
 
     // ------------------------------------------------------------------
     // Pure helpers (unit-tested in tests/voyage.test.js)
@@ -48,7 +76,7 @@
             arrivalDate: isoOk(raw.arrivalDate),
             arrivalTime: /^\d{2}:\d{2}$/.test(raw.arrivalTime || '') ? raw.arrivalTime : '',
             transport: TRANSPORTS.includes(raw.transport) ? raw.transport : 'any',
-            budget: raw.budget == null || raw.budget === '' ? null : clampNum(raw.budget, 0, 10000000, null),
+            budget: parseBudgetInput(raw.budget),
             notes: String(raw.notes || '').trim().slice(0, 160),
             draft: !!raw.draft,
             updatedAt: Number(raw.updatedAt) || 0
@@ -70,8 +98,7 @@
             meeting,
             startISO: isoOk(raw.startISO),
             days: Math.round(clampNum(raw.days, 1, 30, 3)),
-            sharedBudget: raw.sharedBudget == null || raw.sharedBudget === ''
-                ? null : clampNum(raw.sharedBudget, 0, 10000000, null),
+            sharedBudget: parseBudgetInput(raw.sharedBudget),
             onward: slimPlace(raw.onward),
             onwardDays: Math.round(clampNum(raw.onwardDays, 0, 30, 0)),
             travellers,
@@ -155,9 +182,19 @@ const local = sanitizeMeet(localRaw, { keepIncomplete: true });
         const changes = [];
         const byId = new Map(local.travellers.map((t) => [t.id, t]));
         const byName = new Map(local.travellers.filter((t) => t.name).map((t) => [norm(t.name), t]));
+        // Renamed traveller with a regenerated id (e.g. Heer -> Asha after
+        // reloading the example) still matches by unique origin city.
+        const originKey = (t) => t && t.origin
+            ? `${Number(t.origin.lat).toFixed(2)}|${Number(t.origin.lon).toFixed(2)}` : '';
+        const originCounts = new Map();
+        local.travellers.forEach((t) => { const k = originKey(t); if (k) originCounts.set(k, (originCounts.get(k) || 0) + 1); });
+        const byOrigin = new Map(local.travellers
+            .filter((t) => originKey(t) && originCounts.get(originKey(t)) === 1)
+            .map((t) => [originKey(t), t]));
         const travellers = local.travellers.map((t) => ({ ...t }));
         for (const inc of incoming.travellers) {
-            const found = byId.get(inc.id) || (inc.name ? byName.get(norm(inc.name)) : null);
+            const found = byId.get(inc.id) || (inc.name ? byName.get(norm(inc.name)) : null)
+                || (originKey(inc) ? byOrigin.get(originKey(inc)) : null);
             if (!found) {
                 if (travellers.length < MAX_TRAVELLERS) {
                     travellers.push({ ...inc });
@@ -167,9 +204,13 @@ const local = sanitizeMeet(localRaw, { keepIncomplete: true });
                 const idx = travellers.findIndex((t) => t.id === found.id);
                 travellers[idx] = { ...inc, id: found.id };
                 const inr = (v) => v == null ? 'no budget' : '₹' + Math.round(v).toLocaleString('en-IN');
-                changes.push(found.budget !== inc.budget
-                    ? `${inc.name || found.name} updated their budget ${inr(found.budget)} → ${inr(inc.budget)}`
-                    : `${inc.name || found.name} updated their leg/budget`);
+                if (found.budget !== inc.budget) {
+                    changes.push(`${inc.name || found.name} updated their budget ${inr(found.budget)} → ${inr(inc.budget)}`);
+                } else if (found.name !== inc.name && inc.name) {
+                    changes.push(`${found.name || 'A traveller'} is now ${inc.name}`);
+                } else {
+                    changes.push(`${inc.name || found.name} updated their leg/budget`);
+                }
             }
         }
         const newer = (incoming.updatedAt || 0) > (local.updatedAt || 0);
@@ -203,9 +244,11 @@ return { meet: sanitizeMeet(meet, { keepIncomplete: true }), changes };
     // ("Market", "the shopping mall") and non-retail hits (an IT office
     // returned for "shopping mall") are dropped; no popularity is claimed.
     const GENERIC_SPOT = /^(the )?(shopping )?(mall|market|marketplace|shopping cent(er|re)|store|shop|restaurant|cafe|café|souvenir shop|department store)$/i;
+    const ODD_SPOT = /\b(exit|entrance|parking|toilet|ticket (counter|office)|bus stop|metro station)\b/i;
     function isQualitySpot(kind, p) {
         if (!p || !String(p.name || '').trim()) return false;
         if (GENERIC_SPOT.test(String(p.name).trim())) return false;
+        if (ODD_SPOT.test(String(p.name).trim())) return false;
         const cat = p.category || p.class || '';
         const type = p.type || '';
         const tags = p.tags || {};
@@ -224,25 +267,21 @@ return { meet: sanitizeMeet(meet, { keepIncomplete: true }), changes };
             && Number.isFinite(Number(p.lat)) && Number.isFinite(Number(p.lon)))
             .map((p) => {
                 const dist = Number.isFinite(p.dist) ? p.dist : haversineKm(centre, p);
-                const tags = p.tags || {};
-                const bonus = Math.min(0.5,
-                    (tags.cuisine ? 0.15 : 0) + (tags.website || tags['contact:website'] ? 0.15 : 0)
-                    + (tags.opening_hours ? 0.1 : 0)
-                    + ((p.type === 'marketplace' || p.type === 'department_store' || p.type === 'mall') ? 0.2 : 0));
-                return { ...p, dist, score: dist - bonus * 0.3 };
+                return { ...p, dist };
             })
             .filter((p) => {
                 const key = `${norm(p.name)}|${Number(p.lat).toFixed(3)}|${Number(p.lon).toFixed(3)}`;
                 if (seen.has(key)) return false;
                 seen.add(key); return true;
             })
-            .sort((a, b) => a.score - b.score || a.dist - b.dist)
+            .sort((a, b) => a.dist - b.dist || String(a.name).localeCompare(String(b.name)))
             .slice(0, 8);
     }
 
     const pure = {
         sanitizeMeet, sanitizeTraveller, slimPlace, haversineKm, estimateLeg,
-        budgetSummary, mergeMeet, sameMeeting, isCompleteTraveller, isQualitySpot, rankSpots, todayISO, MAX_TRAVELLERS
+        budgetSummary, mergeMeet, sameMeeting, isCompleteTraveller, isQualitySpot, rankSpots, todayISO, MAX_TRAVELLERS,
+        parseBudgetInput, applyTravellerEdit
     };
     if (typeof document === 'undefined') {
         if (typeof module !== 'undefined' && module.exports) module.exports = pure;
@@ -289,22 +328,13 @@ return { meet: sanitizeMeet(meet, { keepIncomplete: true }), changes };
         const days = $('meet-days');
         if (days && days.value) meet.days = Math.round(clampNum(days.value, 1, 30, meet.days || 3));
         const shared = $('meet-shared-budget');
-        if (shared) meet.sharedBudget = shared.value === '' ? null : clampNum(shared.value, 0, 10000000, null);
+        if (shared) meet.sharedBudget = parseBudgetInput(shared.value);
         document.querySelectorAll('[data-traveller]').forEach((wrap) => {
             const t = meet.travellers.find((x) => x.id === wrap.dataset.traveller);
             if (!t) return;
-            const before = JSON.stringify([t.name, t.budget, t.transport, t.arrivalDate, t.arrivalTime, t.notes]);
             wrap.querySelectorAll('[data-meet-field]').forEach((el) => {
-                const f = el.dataset.meetField;
-                if (f === 'budget') t.budget = el.value === '' ? null : clampNum(el.value, 0, 10000000, null);
-                else if (f === 'name') t.name = el.value.trim().slice(0, 30);
-                else if (f === 'arrivalDate') t.arrivalDate = isoOk(el.value);
-                else t[f] = el.value;
+                applyTravellerEdit(t, el.dataset.meetField, el.value);
             });
-            if (JSON.stringify([t.name, t.budget, t.transport, t.arrivalDate, t.arrivalTime, t.notes]) !== before) {
-                t.updatedAt = stamp(t.updatedAt);
-                if (isCompleteTraveller(t)) t.draft = false;
-            }
         });
         persist(false);
     }
@@ -366,7 +396,7 @@ return { meet: sanitizeMeet(meet, { keepIncomplete: true }), changes };
     function travellerCard(t, summary) {
         const leg = summary && summary.leg;
         const budgetLine = summary && summary.total != null
-            ? `<div class="ev-sub">Travel est. ${inr(summary.travel)} + shared share ${inr(summary.share)} = <strong>${inr(summary.total)}</strong>`
+            ? `<div class="ev-sub" data-meet-budget-summary>Travel est. ${inr(summary.travel)} + shared share ${inr(summary.share)} = <strong>${inr(summary.total)}</strong>`
                 + (summary.budget != null
                     ? (summary.diff >= 0
                         ? ` · ✅ ${inr(summary.diff)} under their ${inr(summary.budget)} budget`
@@ -391,12 +421,12 @@ return { meet: sanitizeMeet(meet, { keepIncomplete: true }), changes };
             <label>Transport <select data-meet-field="transport">
               ${TRANSPORTS.map((m) => `<option value="${m}"${t.transport === m ? ' selected' : ''}>${m === 'any' ? 'Any / cheapest sensible' : m[0].toUpperCase() + m.slice(1)}</option>`).join('')}
             </select></label>
-            <label>My budget ₹ <input type="number" data-meet-field="budget" min="0" step="500"
-              value="${t.budget == null ? '' : esc(t.budget)}" placeholder="e.g. 20000"></label>
+            <label>My budget ₹ <input type="text" data-meet-field="budget" inputmode="numeric" pattern="[0-9,]*" autocomplete="off"
+              value="${t.budget == null ? '' : esc(t.budget)}" placeholder="e.g. 20000" aria-label="My budget in rupees"></label>
           </div>
           <input type="text" data-meet-field="notes" value="${esc(t.notes)}" maxlength="160"
             placeholder="Notes (optional): lands late, vegetarian, wants shopping…" aria-label="Traveller notes">
-          ${leg ? `<div class="ev-sub">🧭 ${esc(t.origin.name)} → ${esc(meet.meeting.name)} · road route ${leg.roadKm.toLocaleString('en-IN')} km${leg.roadReal ? '' : ' (estimate)'} · about ${fmtHours(leg.drivingHours)} driving · ${esc(leg.label)} about ${fmtHours(leg.hours)} · ${inr(leg.cost)} est.</div>` : ''}
+          ${leg ? `<div class="ev-sub">🧭 ${esc(t.origin.name)} → ${esc(meet.meeting.name)} · road route ${leg.roadKm.toLocaleString('en-IN')} km${leg.roadReal ? '' : ' (estimate — refining…)'} · about ${fmtHours(leg.drivingHours)} driving · ${esc(leg.label)} about ${fmtHours(leg.hours)} · ${inr(leg.cost)} est.</div>` : ''}
           ${summary && !summary.complete ? '<div class="ev-sub">✏️ Draft — add a name and origin city to count in the shared split and phases.</div>' : ''}
           ${budgetLine}
         </div>`;
@@ -410,7 +440,31 @@ return { meet: sanitizeMeet(meet, { keepIncomplete: true }), changes };
         const on = !!(meet && meet.enabled);
         if (toggle) toggle.checked = on;
         if (body) body.style.display = on ? '' : 'none';
-        if (!on) return;
+        if (!meet) {
+            // Clear trip must wipe the form itself, not just storage —
+            // otherwise meeting/onward/name values linger (and browser
+            // form-restore can resurrect them after reload).
+            ['meet-city-input', 'meet-start', 'meet-shared-budget', 'meet-onward-input',
+             'meet-onward-days', 'meet-city-results', 'meet-onward-results', 'meet-status']
+                .forEach((id) => { const el = $(id); if (el) { if ('value' in el) el.value = ''; else el.innerHTML = ''; } });
+            const daysEl = $('meet-days'); if (daysEl) daysEl.value = 3;
+            const trav = $('meet-travellers'); if (trav) trav.innerHTML = '';
+            const phases = $('meet-phases'); if (phases) phases.innerHTML = '';
+            spotResults = []; spotKind = ''; spotCache.clear();
+            drawMeetMap();
+            return;
+        }
+        if (!on) { drawMeetMap(); return; }
+        // A background re-render (OSRM leg landing) must never replace the
+        // field being typed in: capture focus/value/cursor, restore after.
+        const active = document.activeElement;
+        const activeWrap = active && active.closest ? active.closest('[data-traveller]') : null;
+        const focusState = activeWrap && active.dataset && active.dataset.meetField ? {
+            traveller: activeWrap.dataset.traveller, field: active.dataset.meetField,
+            value: active.value,
+            start: typeof active.selectionStart === 'number' ? active.selectionStart : null,
+            end: typeof active.selectionEnd === 'number' ? active.selectionEnd : null
+        } : null;
         ensureMeet();
         const setVal = (id, v) => { const el = $(id); if (el && document.activeElement !== el) el.value = v == null ? '' : v; };
         setVal('meet-city-input', meet.meeting ? meet.meeting.name : '');
@@ -429,6 +483,35 @@ const summaries = budgetSummary(meet, routesById());
         }
 renderPhases(summaries);
         drawMeetMap();
+        if (focusState) {
+            const wrap = document.querySelector(`[data-traveller="${focusState.traveller}"]`);
+            const el = wrap && wrap.querySelector(`[data-meet-field="${focusState.field}"]`);
+            if (el) {
+                el.value = focusState.value;
+                el.focus();
+                if (focusState.start != null && el.setSelectionRange) {
+                    try { el.setSelectionRange(focusState.start, focusState.end); } catch (e) { /* date/time inputs */ }
+                }
+            }
+        }
+    }
+
+    // Live budget summary inside the card being typed in — no full render,
+    // so typing 22000 immediately shows the summary against ₹22,000.
+    function updateBudgetSummaryInPlace(wrap, t) {
+        if (!wrap || !meet) return;
+        const summaries = budgetSummary(meet, routesById());
+        const i = meet.travellers.findIndex((x) => x.id === t.id);
+        const summary = summaries[i];
+        const el = wrap.querySelector('[data-meet-budget-summary]');
+        if (!el || !summary || summary.total == null) return;
+        el.innerHTML = `Travel est. ${inr(summary.travel)} + shared share ${inr(summary.share)} = <strong>${inr(summary.total)}</strong>`
+            + (summary.budget != null
+                ? (summary.diff >= 0
+                    ? ` · ✅ ${inr(summary.diff)} under their ${inr(summary.budget)} budget`
+                    : ` · ⚠️ ${inr(-summary.diff)} over their ${inr(summary.budget)} budget`)
+                : ' · no personal budget set')
+            + ' <em>(estimates, not fares)</em>';
     }
 
     function renderPhases(summaries) {
@@ -445,7 +528,7 @@ renderPhases(summaries);
             return `<div class="ev-row"><div class="ev-main">
               <div class="ev-name">🧍 ${esc(t.name || 'Traveller')}${t.origin ? ` · ${esc(t.origin.name)} → ${esc(city)}` : ' · origin not set'}</div>
               <div class="ev-sub">${t.arrivalDate ? `Arrives ${esc(t.arrivalDate)}${t.arrivalTime ? ' ' + esc(t.arrivalTime) : ''} · ` : ''}`
-                + `${s && s.leg ? `road route ${s.leg.roadKm.toLocaleString('en-IN')} km${s.leg.roadReal ? '' : ' (estimate)'} · about ${fmtHours(s.leg.drivingHours)} driving · ${esc(s.leg.label)} about ${fmtHours(s.leg.hours)}` : ''}`
+                + `${s && s.leg ? `road route ${s.leg.roadKm.toLocaleString('en-IN')} km${s.leg.roadReal ? '' : ' (estimate — refining…)'} · about ${fmtHours(s.leg.drivingHours)} driving · ${esc(s.leg.label)} about ${fmtHours(s.leg.hours)}` : ''}`
                 + `${s && s.travel != null ? ` · travel ${inr(s.travel)} est.` : ''}</div></div></div>`;
         }).join('') : '<div class="craving-msg">Add travellers above — each leg shows here.</div>';
 
@@ -482,7 +565,7 @@ renderPhases(summaries);
             if (m.onward) {
                 jobs.push(osrmLeg(m.meeting, m.onward).then((r) => {
                     const el = box.querySelector('[data-meet-onward-route]');
-                    if (el) el.textContent = `${r.km.toLocaleString('en-IN')} km · about ${fmtHours(r.hours)} driving${r.real ? '' : ' (estimate)'}.`;
+                    if (el) el.textContent = `Route: ${r.km.toLocaleString('en-IN')} km · about ${fmtHours(r.hours)} driving${r.real ? '' : ' (estimate)'}.`;
                 }));
             }
         }
@@ -543,11 +626,42 @@ renderPhases(summaries);
                 .addTo(meetMapLayer);
             if (!r) osrmLeg(meet.meeting, meet.onward).then(() => drawMeetMap()).catch(() => {});
         }
-        if (fit && pts.length > 1) {
+        if (fit && pts.length > 1) fitMeetBounds(map, pts);
+    }
+
+    let meetFitToken = 0;
+    function fitMeetBounds(map, pts) {
+        // Frame the pins at India scale. A single fit during layout can
+        // land at world zoom (Arabia–China) if the container size was not
+        // settled; re-fit next frame + after 400ms, cancelled by user pan.
+        const token = ++meetFitToken;
+        const container = map.getContainer && map.getContainer();
+        const cancel = () => { if (meetFitToken === token) meetFitToken++; cleanup(); };
+        const cleanup = () => {
+            map.off('dragstart', cancel);
+            if (container) {
+                container.removeEventListener('wheel', cancel);
+                container.removeEventListener('touchstart', cancel);
+            }
+        };
+        map.on('dragstart', cancel);
+        if (container) {
+            container.addEventListener('wheel', cancel, { passive: true });
+            container.addEventListener('touchstart', cancel, { passive: true });
+        }
+        const doFit = () => {
+            if (meetFitToken !== token || !meet || !meet.enabled || !meet.meeting) return;
+            const size = map.getSize && map.getSize();
+            if (size && (size.x < 80 || size.y < 80)) return; // layout not settled; deferred fit retries
             map.stop();
             map.invalidateSize({ pan: false });
-            map.fitBounds(L.latLngBounds(pts).pad(0.15), { animate: false, padding: [30, 30] });
-        }
+            const bounds = L.latLngBounds(pts);
+            map.fitBounds(bounds.pad(0.08), { animate: false, padding: [36, 36], maxZoom: 8 });
+            if (map.getZoom() < 5) map.setView(bounds.getCenter(), 5, { animate: false });
+        };
+        doFit();
+        requestAnimationFrame(doFit);
+        setTimeout(() => { doFit(); cleanup(); }, 400);
     }
 
     async function searchSpots(kind) {
@@ -673,7 +787,7 @@ renderPhases(summaries);
         const bind = (id, fn) => { const el = $(id); if (el) el.addEventListener('change', () => { ensureMeet(); fn(el); persist(true); render(); syncEventsContext(); }); };
         bind('meet-start', (el) => { meet.startISO = isoOk(el.value); });
         bind('meet-days', (el) => { meet.days = Math.round(clampNum(el.value, 1, 30, 3)); });
-        bind('meet-shared-budget', (el) => { meet.sharedBudget = el.value === '' ? null : clampNum(el.value, 0, 10000000, null); });
+        bind('meet-shared-budget', (el) => { meet.sharedBudget = parseBudgetInput(el.value); });
         bind('meet-onward-days', (el) => { meet.onwardDays = Math.round(clampNum(el.value, 0, 30, 0)); });
 
         $('meet-add-me').addEventListener('click', () => {
@@ -704,9 +818,9 @@ renderPhases(summaries);
                 startISO: (meet && meet.startISO) || todayISO(), days: 3, sharedBudget: 30000,
                 onward: { name: 'Manali', lat: 32.2396, lon: 77.1887 }, onwardDays: 3,
                 travellers: [
-                    { name: 'Heer', origin: { name: 'Mumbai', lat: 19.0760, lon: 72.8777 }, transport: 'flight', budget: 25000, arrivalDate: (meet && meet.startISO) || todayISO(), updatedAt: Date.now() },
-                    { name: 'Friend (Bengaluru)', origin: { name: 'Bengaluru', lat: 12.9716, lon: 77.5946 }, transport: 'flight', budget: 20000, arrivalDate: (meet && meet.startISO) || todayISO(), updatedAt: Date.now() },
-                    { name: 'Friend (Hyderabad)', origin: { name: 'Hyderabad', lat: 17.3850, lon: 78.4867 }, transport: 'any', budget: 18000, arrivalDate: (meet && meet.startISO) || todayISO(), updatedAt: Date.now() }
+                    { id: 'example-heer', name: 'Heer', origin: { name: 'Mumbai', lat: 19.0760, lon: 72.8777 }, transport: 'flight', budget: 25000, arrivalDate: (meet && meet.startISO) || todayISO(), updatedAt: Date.now() },
+                    { id: 'example-bengaluru', name: 'Friend (Bengaluru)', origin: { name: 'Bengaluru', lat: 12.9716, lon: 77.5946 }, transport: 'flight', budget: 20000, arrivalDate: (meet && meet.startISO) || todayISO(), updatedAt: Date.now() },
+                    { id: 'example-hyderabad', name: 'Friend (Hyderabad)', origin: { name: 'Hyderabad', lat: 17.3850, lon: 78.4867 }, transport: 'any', budget: 18000, arrivalDate: (meet && meet.startISO) || todayISO(), updatedAt: Date.now() }
                 ],
                 updatedAt: Date.now()
             });
@@ -716,19 +830,22 @@ renderPhases(summaries);
 
         // Stamp edits on input too: typing a budget then tapping Copy share
         // link / hearting must not lose the edit if 'change' never fires.
+        // Tapping a budget field selects its contents, so typing replaces
+        // 20000 with 22000 instead of appending to it.
+        card.addEventListener('focusin', (e) => {
+            if (e.target.dataset && e.target.dataset.meetField === 'budget' && e.target.select) {
+                e.target.select();
+            }
+        });
         card.addEventListener('input', (e) => {
             const wrap = e.target.closest('[data-traveller]');
             const field = e.target.dataset && e.target.dataset.meetField;
             if (!wrap || !field || !meet) return;
             const t = meet.travellers.find((x) => x.id === wrap.dataset.traveller);
             if (!t) return;
-            if (field === 'budget') t.budget = e.target.value === '' ? null : clampNum(e.target.value, 0, 10000000, null);
-            else if (field === 'name') t.name = e.target.value.trim().slice(0, 30);
-            else if (field === 'arrivalDate') t.arrivalDate = isoOk(e.target.value);
-            else t[field] = e.target.value;
-            t.updatedAt = stamp(t.updatedAt);
-            if (isCompleteTraveller(t)) t.draft = false;
+            applyTravellerEdit(t, field, e.target.value);
             persist(true);
+            if (field === 'budget') updateBudgetSummaryInPlace(wrap, t);
         });
         card.addEventListener('change', (e) => {
             const wrap = e.target.closest('[data-traveller]');
@@ -736,12 +853,8 @@ renderPhases(summaries);
             if (!wrap || !field || !meet) return;
             const t = meet.travellers.find((x) => x.id === wrap.dataset.traveller);
             if (!t) return;
-            if (field === 'budget') t.budget = e.target.value === '' ? null : clampNum(e.target.value, 0, 10000000, null);
-            else if (field === 'name') t.name = e.target.value.trim().slice(0, 30);
-            else if (field === 'arrivalDate') t.arrivalDate = isoOk(e.target.value);
-            else t[field] = e.target.value;
-            t.updatedAt = stamp(t.updatedAt);
-            if (isCompleteTraveller(t)) t.draft = false;
+            applyTravellerEdit(t, field, e.target.value);
+            if (field === 'budget') e.target.value = t.budget == null ? '' : t.budget;
             persist(true); render();
         });
         card.addEventListener('click', (e) => {
@@ -810,7 +923,7 @@ ensureMeetDate();
         getState: () => { flushFromDom(); return meet ? sanitizeMeet(meet, { keepIncomplete: true }) : null; },
         flushFromDom,
         setState: (state) => { meet = sanitizeMeet(state, { keepIncomplete: true }); if (meet && meet.enabled && !meet.startISO) meet.startISO = todayISO(); persist(false); render(); syncEventsContext(); },
-        clear: () => { meet = null; persist(false); render(); syncEventsContext(); },
+        clear: () => { meet = null; meetFitToken++; lastMeetMapSig = ''; persist(false); render(); syncEventsContext(); },
         mergeIncoming: (incoming) => {
             const result = mergeMeet(meet, incoming);
             meet = result.meet;

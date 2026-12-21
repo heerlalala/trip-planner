@@ -27,7 +27,7 @@
 
   <!-- App Styles -->
   <!-- Bump ?v= on every deploy so browsers never mix new/old JS -->
-  <link rel="stylesheet" href="styles.css?v=20261222d">
+  <link rel="stylesheet" href="styles.css?v=20261222e">
 </head>
 
 <body>
@@ -293,7 +293,7 @@
               <button type="button" class="craving-chip" data-group-priority="nice">💡 Nice-to-have</button>
             </div>
             <div class="craving-search">
-              <input type="text" id="group-search-input" maxlength="60" placeholder="Search a place, or type an idea: ice cream!" aria-label="Search a place or type a wishlist idea">
+              <input type="text" id="group-search-input" maxlength="60" placeholder="Search a place, or type an idea: ice cream!" aria-label="Search a place or type a wishlist idea" autocomplete="off">
               <button type="button" id="group-search-go" class="craving-go">Search</button>
             </div>
             <button type="button" class="craving-link" id="group-add-idea">➕ Add as an idea (no place search)</button>
@@ -313,12 +313,12 @@
           <div id="meet-body" style="display:none">
             <div class="meet-grid">
               <label>Meeting city
-                <span class="meet-row"><input type="text" id="meet-city-input" maxlength="60" placeholder="Delhi" aria-label="Meeting city">
+                <span class="meet-row"><input type="text" id="meet-city-input" maxlength="60" placeholder="Delhi" aria-label="Meeting city" autocomplete="off">
                 <button type="button" class="craving-go" id="meet-city-search">Search</button></span>
               </label>
               <label>Together from <input type="date" id="meet-start"></label>
               <label>Days together <input type="number" id="meet-days" min="1" max="30" value="3"></label>
-              <label>Shared budget ₹ (total) <input type="number" id="meet-shared-budget" min="0" step="1000" placeholder="e.g. 30000"></label>
+              <label>Shared budget ₹ (total) <input type="text" id="meet-shared-budget" inputmode="numeric" pattern="[0-9,]*" autocomplete="off" placeholder="e.g. 30000"></label>
             </div>
             <div class="events-results" id="meet-city-results" aria-live="polite"></div>
             <div class="meet-row">
@@ -329,7 +329,7 @@
             <div id="meet-travellers"></div>
             <div class="meet-grid">
               <label>Onward together (optional)
-                <span class="meet-row"><input type="text" id="meet-onward-input" maxlength="60" placeholder="Manali" aria-label="Onward destination">
+                <span class="meet-row"><input type="text" id="meet-onward-input" maxlength="60" placeholder="Manali" aria-label="Onward destination" autocomplete="off">
                 <button type="button" class="craving-go" id="meet-onward-search">Search</button></span>
               </label>
               <label>Onward days <input type="number" id="meet-onward-days" min="0" max="30" placeholder="3"></label>
@@ -544,11 +544,11 @@
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" defer></script>
 
   <!-- App Script -->
-  <script src="app.js?v=20261222d" defer></script>
-  <script src="planner.js?v=20261222d" defer></script>
+  <script src="app.js?v=20261222e" defer></script>
+  <script src="planner.js?v=20261222e" defer></script>
   <script>window.VOYAGE_EVENTS_API_URL = window.VOYAGE_EVENTS_API_URL || '';</script>
-  <script src="meet.js?v=20261222d" defer></script>
-  <script src="group.js?v=20261222d" defer></script>
+  <script src="meet.js?v=20261222e" defer></script>
+  <script src="group.js?v=20261222e" defer></script>
 </body>
 
 </html>

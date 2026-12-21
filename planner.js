@@ -1370,7 +1370,7 @@
 
     function dayHTML(day) {
         const stops = day.items.filter((i) => i.kind === 'stop').length;
-        let html = `<div class="plan-day-summary"><span class="plan-meta-chunk">🚗 ${fmtDur(day.driveMin)} local driving</span> · <span class="plan-meta-chunk">${fmtKm(day.driveKm)} in-city</span> · <span class="plan-meta-chunk">${stops} stop${stops === 1 ? '' : 's'}</span>${day.estimated ? ' · <span class="plan-meta-chunk">times estimated</span>' : ''}</div>`;
+        let html = `<div class="plan-day-summary"><span class="plan-meta-chunk">🚗 ${fmtDur(day.driveMin)} local driving</span><span class="plan-meta-sep"> · </span><span class="plan-meta-chunk">${fmtKm(day.driveKm)} in-city</span><span class="plan-meta-sep"> · </span><span class="plan-meta-chunk">${stops} stop${stops === 1 ? '' : 's'}</span>${day.estimated ? '<span class="plan-meta-sep"> · </span><span class="plan-meta-chunk">times estimated</span>' : ''}</div>`;
         let n = 0;
         day.items.forEach((it, i) => {
             if (i > 0) html += legHTML(it.legBefore);
@@ -1396,7 +1396,7 @@
       <div class="plan-header">
         <div>
           <div class="plan-title-main">🗓️ Your ${days.length}-day plan</div>
-          <div class="plan-meta"><span class="plan-meta-chunk">${group ? group[1] + ' ' + esc(group[2]) : ''}</span> · <span class="plan-meta-chunk">${esc(prefs.pace)} pace</span> · <span class="plan-meta-chunk">from ${fmtClock(timeToMin(prefs.startTime))}</span> · <span class="plan-meta-chunk">🚗 ${fmtDur(totalMin)} local driving</span> · <span class="plan-meta-chunk">${fmtKm(totalKm)} in-city</span></div>
+          <div class="plan-meta"><span class="plan-meta-chunk">${group ? group[1] + ' ' + esc(group[2]) : ''}</span><span class="plan-meta-sep"> · </span><span class="plan-meta-chunk">${esc(prefs.pace)} pace</span><span class="plan-meta-sep"> · </span><span class="plan-meta-chunk">from ${fmtClock(timeToMin(prefs.startTime))}</span><span class="plan-meta-sep"> · </span><span class="plan-meta-chunk">🚗 ${fmtDur(totalMin)} local driving</span><span class="plan-meta-sep"> · </span><span class="plan-meta-chunk">${fmtKm(totalKm)} in-city</span></div>
         </div>
         <div class="plan-header-actions">
           <button type="button" data-plan-action="add">➕ Add</button>

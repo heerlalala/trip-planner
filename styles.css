@@ -3092,3 +3092,25 @@ h4 {
 #add-day { text-overflow: ellipsis; }
 .meet-pin { width: 34px; height: 34px; border-radius: 50%; display: flex; align-items: center; justify-content: center; color: #fff; font-weight: 700; font-size: 15px; border: 3px solid #fff; box-shadow: 0 4px 12px rgba(0,0,0,0.35); }
 .meet-pin-icon { background: transparent; border: none; }
+
+/* Live-test fix round: sidebar right-edge truncation at desktop width,
+   meta spacing, Remove-button wrap. Nothing may exceed the card width. */
+.sidebar-content { overflow-x: hidden; box-sizing: border-box; }
+.glass-card, .events-intro, .ev-row, .meet-traveller, .meet-grid, .meet-row {
+    max-width: 100%; box-sizing: border-box; min-width: 0;
+}
+.events-intro, .ev-name, .ev-sub, .meet-traveller .ev-sub {
+    overflow-wrap: break-word; word-break: normal;
+}
+.ev-actions { max-width: 100%; }
+.ev-actions a, .ev-actions button {
+    white-space: normal; overflow-wrap: break-word; text-align: center;
+}
+.meet-row > input, .meet-grid input, .meet-grid select { min-width: 0; }
+.meet-row .craving-go { white-space: normal; overflow-wrap: break-word; }
+.group-share-row .craving-go { white-space: normal; overflow-wrap: break-word; }
+.plan-meta-sep { white-space: pre; }
+.plan-actions { flex-wrap: wrap; }
+.plan-actions button, .plan-actions a, .plan-header-actions button {
+    white-space: normal; overflow-wrap: break-word;
+}

@@ -751,6 +751,7 @@ function clearTrip() {
     if (window.clearVoyageGroup) window.clearVoyageGroup();
     prefetchKey = '';
     updateStopsList();
+    updateRouteSummary();
 }
 
 function fmtRouteDuration(sec) {
@@ -1479,8 +1480,10 @@ async function explorePlacesInner(myToken) {
     } else if (state.currentDestination) {
         searchPoints = [state.currentDestination];
     } else if (meetCtx) {
+        // Explore plans the together days in the meeting city only. The
+        // onward leg (e.g. Manali) is a later phase — including it here
+        // scattered POI pins and framed the map on the onward cluster.
         searchPoints = [{ lat: meetCtx.lat, lon: meetCtx.lon, name: meetCtx.name }];
-        if (meetCtx.onward) searchPoints.push(meetCtx.onward);
         if (window.prefetchDestinationPlaces) prefetchDestinationPlaces(searchPoints[0]);
     }
 
@@ -2124,6 +2127,25 @@ function syncWidgetWithSidebar() {
 }
 
 function zoomToFitPOIs(center) {
+    // Meet-up mode with no route stops: frame the meeting-city itinerary
+    // pins, never a far onward cluster.
+    const meetCtx = window.VoyageMeet && window.VoyageMeet.context ? window.VoyageMeet.context() : null;
+    if (meetCtx && state.route.stops.length === 0) {
+        const near = state.markers.pois.filter(marker => {
+            const ll = marker.getLatLng();
+            return haversineDistance(meetCtx.lat, meetCtx.lon, ll.lat, ll.lng) <= 60;
+        });
+        if (near.length) {
+            const bounds = L.latLngBounds(near.map(m => m.getLatLng()));
+            bounds.extend([meetCtx.lat, meetCtx.lon]);
+            state.map.stop();
+            state.map.invalidateSize({ pan: false });
+            state.map.fitBounds(bounds.pad(0.12), { animate: false, padding: [30, 30], maxZoom: 15 });
+            return;
+        }
+        state.map.flyTo([meetCtx.lat, meetCtx.lon], 13, { duration: 1 });
+        return;
+    }
     if (state.markers.pois.length === 0) {
         // No POIs found, zoom to center
         state.map.flyTo([center.lat, center.lon], 14, { duration: 1 });
@@ -2234,14 +2256,27 @@ function generateItinerary(searchPoints) {
     // Build itinerary HTML
     let html = '';
 
-    // Route info header
-    html += `
+    // Route info header (meet-up mode: meeting city + travellers, since
+    // route stops/km are empty and would read as stale 0 stops / 0 km)
+    const meetCtx = window.VoyageMeet && window.VoyageMeet.context ? window.VoyageMeet.context() : null;
+    if (meetCtx && state.route.stops.length === 0) {
+        const nTrav = (meetCtx.travellers || []).length;
+        html += `
+        <div class="itinerary-route-info">
+            <div class="itinerary-route-stat">📍 Meet in ${meetCtx.name}</div>
+            <div class="itinerary-route-stat">👥 ${nTrav} traveller${nTrav === 1 ? '' : 's'}</div>
+            <div class="itinerary-route-stat">📅 ${meetCtx.days} days together${meetCtx.onward ? ' · then ' + meetCtx.onward.name : ''}</div>
+        </div>
+    `;
+    } else {
+        html += `
         <div class="itinerary-route-info">
             <div class="itinerary-route-stat">📍 ${state.route.stops.length} stop${state.route.stops.length === 1 ? '' : 's'}</div>
             <div class="itinerary-route-stat">📏 ${routeDistance.toLocaleString('en-IN')} km${state.route.actualDuration ? ' · ' + fmtRouteDuration(state.route.actualDuration) : ''}</div>
             <div class="itinerary-route-stat">📅 ${tripDays} days</div>
         </div>
     `;
+    }
 
     // CURATED THEMATIC TRAILS SECTION: one card for every selected travel style that has matching places
     const trailCards = [];

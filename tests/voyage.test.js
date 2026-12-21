@@ -104,6 +104,57 @@ async function main() {
         assert.strictEqual(r3.meet.travellers.find((t) => t.name === 'Asha').budget, 22000);
     });
 
+    await check('typed budget 22000 is authoritative through payload + merge', () => {
+        assert.strictEqual(meet.parseBudgetInput('22000'), 22000);
+        assert.strictEqual(meet.parseBudgetInput('22,000'), 22000);
+        assert.strictEqual(meet.parseBudgetInput('₹22000'), 22000);
+        assert.strictEqual(meet.parseBudgetInput(''), null);
+        assert.strictEqual(meet.parseBudgetInput(22000), 22000);
+        // Simulate Asha typing 22000 over 20000 then immediate Copy:
+        // field edit replaces, stamps newer, id preserved.
+        const asha = { ...example.travellers[1], budget: 20000, updatedAt: 1000 };
+        meet.applyTravellerEdit(asha, 'budget', '22000', 2000);
+        assert.strictEqual(asha.budget, 22000);
+        assert.strictEqual(asha.id, 'blr');
+        assert.ok(asha.updatedAt >= 2000);
+        // Share payload sanitize carries exact typed budget + updatedAt.
+        const payload = meet.sanitizeMeet({ ...example, travellers: [example.travellers[0], asha, example.travellers[2]], updatedAt: 2000 });
+        assert.strictEqual(payload.travellers[1].budget, 22000);
+        assert.strictEqual(payload.travellers[1].updatedAt, asha.updatedAt);
+        // Organizer merge: newer wins, banner lists change, idempotent.
+        const r = meet.mergeMeet(example, payload);
+        assert.strictEqual(r.meet.travellers.find((t) => t.id === 'blr').budget, 22000);
+        assert.ok(r.changes.some((c) => /Asha updated their budget ₹20,000 → ₹22,000/.test(c)), r.changes);
+        const r2 = meet.mergeMeet(r.meet, payload);
+        assert.ok(!r2.changes.some((c) => /Asha/.test(c)), r2.changes);
+        // Rename Heer -> Asha-style: stable id survives, no duplicate.
+        const renamed = JSON.parse(JSON.stringify(example));
+        renamed.travellers[0] = { ...renamed.travellers[0], name: 'Asha Heer', budget: 26000, updatedAt: 3000 };
+        const r3 = meet.mergeMeet(example, renamed);
+        assert.strictEqual(r3.meet.travellers.length, 3);
+        assert.strictEqual(r3.meet.travellers[0].id, 'heer');
+        assert.strictEqual(r3.meet.travellers[0].name, 'Asha Heer');
+        assert.strictEqual(r3.meet.travellers[0].budget, 26000);
+        // Renamed + regenerated id still matches by unique origin.
+        const regen = JSON.parse(JSON.stringify(example));
+        regen.travellers[1] = { ...regen.travellers[1], id: 'brand-new', name: 'Asha K', budget: 22000, updatedAt: 4000 };
+        const r4 = meet.mergeMeet(example, regen);
+        assert.strictEqual(r4.meet.travellers.length, 3);
+        assert.strictEqual(r4.meet.travellers[1].id, 'blr');
+        assert.strictEqual(r4.meet.travellers[1].budget, 22000);
+    });
+
+    await check('spot quality: exit/odd entries dropped, strict nearest-first', () => {
+        const delhi = { lat: 28.6139, lon: 77.2090 };
+        const food = meet.rankSpots('food', [
+            { name: 'Exit from PM Museum', category: 'amenity', type: 'cafe', lat: 28.614, lon: 77.209 },
+            { name: 'Far Famous', category: 'amenity', type: 'restaurant', lat: 28.65, lon: 77.25, tags: { cuisine: 'indian', website: 'x', opening_hours: 'Mo-Su' } },
+            { name: 'Near Plain', category: 'amenity', type: 'restaurant', lat: 28.62, lon: 77.215 }
+        ], delhi);
+        assert.deepStrictEqual(food.map((x) => x.name), ['Near Plain', 'Far Famous']);
+        assert.ok(food[0].dist < food[1].dist);
+    });
+
     await check('blank/draft traveller does not change shared split or phases data', () => {
         const withBlank = JSON.parse(JSON.stringify(example));
         withBlank.travellers.push({ id: 'blank', name: '', origin: null, draft: true, updatedAt: 300 });
