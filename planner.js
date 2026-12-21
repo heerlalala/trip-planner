@@ -277,11 +277,11 @@
 
     // One Overpass request with a separate, size-limited result set per item
     function buildAroundQuery(items) {
-        let q = '[out:json][timeout:40];\n';
+        let q = '[out:json][timeout:25];\n';
         items.forEach((it, i) => {
             q += '(\n';
             it.filters.forEach(([k, re]) => {
-                q += `  nwr(around:${it.radius},${it.lat.toFixed(5)},${it.lon.toFixed(5)})["${k}"~"${re.source}"${re.ignoreCase ? ',i' : ''}]["name"];\n`;
+                q += `  nw(around:${it.radius},${it.lat.toFixed(5)},${it.lon.toFixed(5)})["${k}"~"${re.source}"${re.ignoreCase ? ',i' : ''}]["name"];\n`;
             });
             q += `)->.s${i};\n.s${i} out body center ${it.limit};\n`;
         });
@@ -305,7 +305,7 @@
 
     async function overpassQuery(query) {
         // the planner's queries ask the server for up to 40s, so wait a little longer than that
-        return fetchOverpass(query, OVERPASS_SERVERS, () => {}, { timeoutMs: 45000 });
+        return fetchOverpass(query, OVERPASS_SERVERS, () => {}, { timeoutMs: 20000 });
     }
 
     // ----------------------------------------------------------------------
@@ -512,8 +512,8 @@
                     slot.target = pointAt(path, f0 + (f1 - f0) * prog);
                     queryItems.push({
                         lat: slot.target.lat, lon: slot.target.lon,
-                        radius: slot.overnight ? 10000 : 8000,
-                        filters: filtersForCats(slot.cats), limit: 12
+                        radius: slot.overnight ? 6000 : 5000,
+                        filters: filtersForCats(slot.cats), limit: 8
                     });
                 }
             });
@@ -526,8 +526,8 @@
             if (prefs.cover && prefs.cover.stay) cats.add('hotel');
             cats.forEach((cat) => {
                 queryItems.push({
-                    lat: dest.lat, lon: dest.lon, radius: 7000,
-                    filters: filtersForCats([cat]), limit: cat === 'food' ? 60 : 30
+                    lat: dest.lat, lon: dest.lon, radius: 6000,
+                    filters: filtersForCats([cat]), limit: cat === 'food' ? 40 : 20
                 });
             });
         }
@@ -590,7 +590,9 @@
             if (ranked.length) base = ranked[0].c;
         }
 
-        let carry = { lat: anchors[0].lat, lon: anchors[0].lon, name: anchors[0].name || 'Start' };
+        let carry = (mode === 'local' && ctx.planAtDestination)
+            ? { lat: dest.lat, lon: dest.lon, name: dest.name || 'Destination' }
+            : { lat: anchors[0].lat, lon: anchors[0].lon, name: anchors[0].name || 'Start' };
         for (let d = 0; d < nDays; d++) {
             const wd = (startWD + d) % 7;
             const items = [{
@@ -768,24 +770,24 @@
     // "Craving something?" finder
     // ----------------------------------------------------------------------
     const CRAVINGS = {
-        icecream: { emoji: '🍦', label: 'Ice cream', time: '17:00', dwell: 30, filters: [
+        icecream: { emoji: '🍦', label: 'Ice cream', searchTerm: 'ice cream', time: '17:00', dwell: 30, filters: [
             ['amenity', /^ice_cream$/], ['shop', /^ice_cream$/],
             ['cuisine', /(ice_cream|gelato|frozen_yoghurt|kulfi)/i],
             ['name', /(ice ?cream|gelato|kulfi|creamery|baskin|naturals|amul)/i]
         ] },
-        dessert: { emoji: '🍰', label: 'Desserts', time: '17:00', dwell: 30, filters: [
+        dessert: { emoji: '🍰', label: 'Desserts', searchTerm: 'sweets', time: '17:00', dwell: 30, filters: [
             ['shop', /^(confectionery|pastry|chocolate|bakery)$/],
             ['cuisine', /(dessert|cake|waffle|crepe|sweets|mithai|bakery)/i],
             ['name', /(sweets|mithai|dessert|bakery|cake|patisserie|halwai)/i]
         ] },
-        coffee: { emoji: '☕', label: 'Coffee', time: '16:30', dwell: 30, filters: [['amenity', /^cafe$/], ['cuisine', /coffee/i]] },
-        pizza: { emoji: '🍕', label: 'Pizza', time: '13:30', dwell: 60, filters: [['cuisine', /pizza/i], ['name', /pizza/i]] },
-        burger: { emoji: '🍔', label: 'Burgers', time: '13:30', dwell: 60, filters: [['cuisine', /burger/i], ['name', /burger/i]] },
-        streetfood: { emoji: '🌮', label: 'Street food', time: '17:30', dwell: 45, filters: [
+        coffee: { emoji: '☕', label: 'Coffee', searchTerm: 'cafe', time: '16:30', dwell: 30, filters: [['amenity', /^cafe$/], ['cuisine', /coffee/i]] },
+        pizza: { emoji: '🍕', label: 'Pizza', searchTerm: 'pizza', time: '13:30', dwell: 60, filters: [['cuisine', /pizza/i], ['name', /pizza/i]] },
+        burger: { emoji: '🍔', label: 'Burgers', searchTerm: 'burger', time: '13:30', dwell: 60, filters: [['cuisine', /burger/i], ['name', /burger/i]] },
+        streetfood: { emoji: '🌮', label: 'Street food', searchTerm: 'chaat', time: '17:30', dwell: 45, filters: [
             ['cuisine', /(street_food|chaat|snack|vada_pav|pani_puri|roll)/i],
             ['name', /(chaat|vada ?pav|pani ?puri|street|rolls?)/i]
         ] },
-        biryani: { emoji: '🍛', label: 'Biryani', time: '13:30', dwell: 60, filters: [['cuisine', /biryani/i], ['name', /biryani/i]] }
+        biryani: { emoji: '🍛', label: 'Biryani', searchTerm: 'biryani', time: '13:30', dwell: 60, filters: [['cuisine', /biryani/i], ['name', /biryani/i]] }
     };
 
     const crav = { token: 0, layer: null, radius: 3000, spec: null, markers: [] };
@@ -833,9 +835,12 @@
 
         let center;
         try {
-            center = $('craving-where').value === 'me'
-                ? await getMyLocation()
-                : (() => { const c = state.map.getCenter(); return { lat: c.lat, lon: c.lng }; })();
+            const where = $('craving-where').value;
+            if (where === 'me') center = await getMyLocation();
+            else if (where === 'destination' && (state.currentDestination || state.route.stops.length)) {
+                const d = state.currentDestination || state.route.stops[state.route.stops.length - 1];
+                center = { lat: d.lat, lon: d.lon };
+            } else { const c = state.map.getCenter(); center = { lat: c.lat, lon: c.lng }; }
         } catch (e) {
             out.innerHTML = '<div class="craving-msg">Couldn’t get your location. Allow location access, or choose “Around the map centre”.</div>';
             return;
@@ -847,14 +852,23 @@
                 lat: center.lat, lon: center.lon, radius: crav.radius, filters: spec.filters, limit: 80
             }]));
             if (token !== crav.token) return;
-            places = normalizeElements(data)
+            places = dedupePlaces(normalizeElements(data))
                 .map((p) => Object.assign(p, { dist: haversineDistance(center.lat, center.lon, p.lat, p.lon) }))
                 .sort((a, b) => a.dist - b.dist)
                 .slice(0, 12);
         } catch (e) {
             if (token !== crav.token) return;
-            out.innerHTML = '<div class="craving-msg">The map servers are busy right now. <button class="craving-link" data-craving-action="retry">Try again</button></div>';
-            return;
+            // Overpass busy: same OSM data via Nominatim around the same centre
+            try {
+                const fb = await searchPlacesNear(spec.searchTerm || spec.label, center, crav.radius, 20);
+                if (token !== crav.token) return;
+                places = fb.map((p) => Object.assign(p, { dist: haversineDistance(center.lat, center.lon, p.lat, p.lon) }))
+                    .sort((a, b) => a.dist - b.dist).slice(0, 12);
+            } catch (e2) {
+                if (token !== crav.token) return;
+                out.innerHTML = '<div class="craving-msg">The map servers are busy right now. <button class="craving-link" data-craving-action="retry">Try again</button></div>';
+                return;
+            }
         }
 
         if (crav.layer) state.map.removeLayer(crav.layer);
@@ -863,7 +877,7 @@
 
         if (!places.length) {
             out.innerHTML = `<div class="craving-msg">No ${esc(spec.label.toLowerCase())} found within ${crav.radius / 1000} km.
-        ${crav.radius < 10000 ? '<button class="craving-link" data-craving-action="wider">Search wider (10 km)</button>' : 'Try moving the map and searching again.'}</div>`;
+        ${crav.radius < 10000 ? '<button class="craving-link" data-craving-action="wider">Search wider (10 km)</button>' : 'Try a wider search or a different craving.'}</div>`;
             return;
         }
 
@@ -903,7 +917,7 @@
             const c = CRAVINGS[chip.dataset.craving];
             document.querySelectorAll('.craving-chip').forEach((el) => el.classList.toggle('active', el === chip));
             crav.radius = 3000;
-            runCraving({ label: c.label, emoji: c.emoji, filters: c.filters, time: c.time, dwell: c.dwell });
+            runCraving({ label: c.label, emoji: c.emoji, filters: c.filters, time: c.time, dwell: c.dwell, searchTerm: c.searchTerm });
             return;
         }
         const add = e.target.closest('[data-craving-add]');
@@ -940,7 +954,7 @@
         }
         document.querySelectorAll('.craving-chip').forEach((el) => el.classList.remove('active'));
         crav.radius = 3000;
-        runCraving({ label: input.value.trim(), emoji: '🔎', filters });
+        runCraving({ label: input.value.trim(), emoji: '🔎', filters, searchTerm: input.value.trim() });
     }
 
     // ----------------------------------------------------------------------
@@ -1085,9 +1099,25 @@
     // Building and showing the plan
     // ----------------------------------------------------------------------
     let tripStartISO = todayISO();
+    const EXTRAS_KEY = 'voyage.extras.v1';
     let extras = [];
+    try {
+        const savedExtras = JSON.parse(localStorage.getItem(EXTRAS_KEY));
+        if (savedExtras && Array.isArray(savedExtras.extras)) {
+            extras = savedExtras.extras;
+            if (savedExtras.tripStartISO) tripStartISO = savedExtras.tripStartISO;
+        }
+    } catch (e) { /* ignore */ }
+    function saveExtras() {
+        try { localStorage.setItem(EXTRAS_KEY, JSON.stringify({ extras, tripStartISO, sig: extrasSig })); } catch (e) { /* ignore */ }
+    }
     let extraSeq = 0;
     let extrasSig = '';
+    try {
+        const se = JSON.parse(localStorage.getItem(EXTRAS_KEY));
+        if (se && se.sig) extrasSig = se.sig;
+        extraSeq = extras.reduce((m, x) => Math.max(m, x.uid || 0), 0);
+    } catch (e) { /* ignore */ }
     let plan = null;
     let planToken = 0;
     let planning = false;
@@ -1121,11 +1151,10 @@
     async function startPlanning(prefs) {
         if (planning) return;
         applyCoverToCategories(prefs.cover);
-        // Show markers on the map and build the plan at the same time
-        await Promise.all([
-            explorePlaces().catch((e) => console.error('Explore failed:', e)),
-            runPlan(prefs)
-        ]);
+        // Sequential, not parallel: running both place queries at once
+        // hammered the free Overpass servers and both timed out.
+        await runPlan(prefs);
+        await explorePlaces().catch((e) => console.error('Explore failed:', e));
     }
 
     async function runPlan(prefs) {
@@ -1134,10 +1163,32 @@
         try {
             setPlanProgress('Finding places along your route…', 1);
             const ctx = buildContext(prefs);
-            const { slotsByDay, queryItems } = planSlots(ctx);
-            const data = await overpassQuery(buildAroundQuery(queryItems));
-            if (token !== planToken) return;
-            const cands = normalizeElements(data);
+            let { slotsByDay, queryItems } = planSlots(ctx);
+            let cands = [];
+            let usedFallback = false;
+            try {
+                const data = await overpassQuery(buildAroundQuery(queryItems));
+                if (token !== planToken) return;
+                cands = dedupePlaces(normalizeElements(data));
+            } catch (overpassError) {
+                if (token !== planToken) return;
+                // Overpass busy/down: build the plan around the destination
+                // from Nominatim (same OSM data) instead of failing outright.
+                const dest = ctx.anchors[ctx.anchors.length - 1];
+                const cats = new Set();
+                slotsByDay.forEach((slots) => slots.forEach((s) => s.cats.forEach((c) => cats.add(c))));
+                if (prefs.cover && prefs.cover.stay) cats.add('hotel');
+                setPlanProgress('Map servers are busy — finding places another way…', 1);
+                const fb = await fetchCategoryPlacesFallback(dest, Array.from(cats), 8000);
+                if (token !== planToken) return;
+                if (fb.length) {
+                    usedFallback = true;
+                    ctx.mode = 'local';
+                    ctx.planAtDestination = true;
+                    slotsByDay = planSlots(ctx).slotsByDay;
+                    cands = fb;
+                } else throw overpassError;
+            }
             if (!cands.length) {
                 setPlanError('No places were found near your route. The free map servers may be busy, or the area has little data. Please try again.');
                 return;
@@ -1156,6 +1207,7 @@
             }
 
             const warnings = [];
+            if (usedFallback) warnings.push('Live route place data was busy, so this plan is centred on your destination. Tap Try again later for places along the whole route.');
             if (ctx.requestedDays > MAX_PLAN_DAYS) {
                 warnings.push(`Your trip is ${ctx.requestedDays} days; the plan covers the first ${MAX_PLAN_DAYS}.`);
             }
@@ -1590,13 +1642,20 @@
             const data = await overpassQuery(buildAroundQuery([{
                 lat: dest.lat, lon: dest.lon, radius: 15000, filters: VENUE_FILTERS, limit: 80
             }]));
-            venueList = normalizeElements(data)
+            venueList = dedupePlaces(normalizeElements(data))
                 .map((p) => Object.assign(p, { dist: haversineDistance(dest.lat, dest.lon, p.lat, p.lon) }))
                 .sort((a, b) => a.dist - b.dist)
                 .slice(0, 12);
         } catch (e) {
-            setBlock('venues-results', '<div class="craving-msg">The map servers are busy right now. Please try again in a moment.</div>');
-            return;
+            try {
+                const fb = await searchPlacesNear('museum', dest, 15000, 25, { tourism: 'museum' });
+                venueList = fb.map((p) => Object.assign(p, { dist: haversineDistance(dest.lat, dest.lon, p.lat, p.lon) }))
+                    .sort((a, b) => a.dist - b.dist).slice(0, 12);
+                if (!venueList.length) throw e;
+            } catch (e2) {
+                setBlock('venues-results', '<div class="craving-msg">The map servers are busy right now. Please try again in a moment.</div>');
+                return;
+            }
         }
         if (!venueList.length) {
             setBlock('venues-results', '<div class="craving-msg">No venues found nearby in the map data.</div>');
@@ -1619,13 +1678,13 @@
         const res = await fetch(`${CONFIG.search.nominatimUrl}?format=jsonv2&q=${encodeURIComponent(t)}&limit=6&extratags=1&viewbox=${viewbox}&bounded=0`);
         const data = await res.json();
         if (!Array.isArray(data)) return [];
-        return data.map((it) => ({
+        return dedupePlaces(data.map((it) => ({
             id: `n/${it.osm_type}${it.osm_id}`,
             name: it.name || String(it.display_name || '').split(',')[0],
             addr: String(it.display_name || ''),
             lat: Number(it.lat), lon: Number(it.lon),
             tags: Object.assign({}, it.extratags || {})
-        })).filter((p) => p.name && Number.isFinite(p.lat) && Number.isFinite(p.lon));
+        })).filter((p) => p.name && Number.isFinite(p.lat) && Number.isFinite(p.lon)));
     }
 
     function placeRows(list, attr) {
@@ -1801,6 +1860,7 @@
         if (extrasSig && extrasSig !== sig) extras = [];
         extrasSig = sig;
         extras.push(ex);
+        saveExtras();
         renderExtras();
         if (plan && plan.days.length) {
             const di = Math.min(ex.dayIndex, plan.days.length - 1);
@@ -1818,6 +1878,7 @@
 
     async function removeExtraByUid(uid) {
         extras = extras.filter((x) => x.uid !== uid);
+        saveExtras();
         renderExtras();
         if (!plan) return;
         for (let d = 0; d < plan.days.length; d++) {
@@ -1876,6 +1937,12 @@
         const box = planBox();
         if (box) box.addEventListener('click', onPlanClick);
 
+        window.clearVoyageExtras = () => {
+            extras = []; extrasSig = ''; plan = null;
+            try { localStorage.removeItem(EXTRAS_KEY); } catch (e) { /* ignore */ }
+            clearPlanLayer(); renderExtras();
+            const box = planBox(); if (box) box.innerHTML = '';
+        };
         const card = $('events-card');
         if (card) {
             card.addEventListener('click', onEventsClick);
@@ -1884,7 +1951,7 @@
             const start = $('events-start');
             if (start) {
                 start.addEventListener('change', () => {
-                    if (start.value) tripStartISO = start.value;
+                    if (start.value) { tripStartISO = start.value; saveExtras(); }
                     refreshEventsCard();
                 });
             }

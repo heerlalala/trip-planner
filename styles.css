@@ -2947,3 +2947,34 @@ h4 {
 .craving-add:hover {
     border-color: rgba(99, 102, 241, 0.5);
 }
+
+
+/* ---- Voyage necessary fixes: route summary, clear, responsive ---- */
+.route-summary { min-height: 1.2em; margin: var(--space-sm) 0; font-size: 0.85rem; font-weight: 600; color: var(--text-primary); overflow-wrap: anywhere; }
+.route-summary:empty { display: none; }
+.clear-trip-btn { width: 100%; margin-top: var(--space-sm); padding: 8px; background: none; border: none; color: var(--text-secondary); font-family: inherit; font-size: 0.8rem; text-decoration: underline; cursor: pointer; }
+.sidebar { flex: 0 0 var(--sidebar-width); min-width: 0; }
+.sidebar.collapsed { flex-basis: 0; }
+.map-container, .sidebar-content, .glass-card { min-width: 0; }
+.poi-categories, .style-selectors { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.poi-category, .style-option { min-width: 0; }
+.poi-label, .style-label { overflow-wrap: anywhere; }
+.form-input, .search-input-wrapper, .craving-search input, .craving-where select { min-width: 0; max-width: 100%; }
+.plan-modal { max-height: 92dvh; }
+#map { background: #1a1a2e; }
+@media (max-width: 1024px) {
+    .poi-categories { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .sidebar-content { padding: var(--space-md); overflow-x: hidden; }
+    .craving-chip, .plan-chip { max-width: 100%; overflow-wrap: anywhere; }
+    .transit-header { flex-wrap: wrap; gap: var(--space-xs); }
+    .transit-time { white-space: normal; }
+}
+@media (max-width: 768px) {
+    .poi-categories { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .plan-modal { max-height: 96dvh; }
+    .plan-row label { min-width: min(140px, 100%); }
+    .ev-row { flex-wrap: wrap; }
+}
+@media (max-width: 480px) {
+    .poi-categories { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}

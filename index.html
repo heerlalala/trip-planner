@@ -161,9 +161,11 @@
               </div>
             </li>
           </ul>
+          <div class="route-summary" id="route-summary" aria-live="polite"></div>
           <button class="add-stop-btn" id="add-stop-btn">
             <span>+</span> Add a stop
           </button>
+          <button type="button" class="clear-trip-btn" id="clear-trip-btn">Clear trip</button>
         </div>
 
         <!-- Budget Filter -->
@@ -283,7 +285,8 @@
           </div>
           <div class="craving-where">
             <select id="craving-where" aria-label="Search location">
-              <option value="map">📍 Around the map centre</option>
+              <option value="destination" selected>📍 Around my destination</option>
+              <option value="map">🗺️ Around the map centre</option>
               <option value="me">📡 Near my location</option>
             </select>
             <button type="button" id="craving-clear" class="craving-link">Clear</button>

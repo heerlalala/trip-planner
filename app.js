@@ -18,7 +18,7 @@ const CONFIG = {
         url: 'https://overpass-api.de/api/interpreter'
     },
     poi: {
-        searchRadius: 10000, // 10km radius for better coverage
+        searchRadius: 3000, // 3km: lighter Overpass queries that actually return
         maxResults: 50
     }
 };
@@ -257,6 +257,8 @@ function enableCategoriesForStyle(style) {
 document.addEventListener('DOMContentLoaded', () => {
     initMap();
     initEventListeners();
+    restoreTripState();
+    requestAnimationFrame(() => state.map && state.map.invalidateSize());
     console.log('🧭 Voyage Trip Planner initialized');
 });
 
@@ -272,7 +274,10 @@ function initMap() {
     state.streetLayer = L.tileLayer(CONFIG.map.tileLayer, {
         attribution: CONFIG.map.attribution,
         maxZoom: 19,
-        updateWhenZooming: false
+        subdomains: 'abcd',
+        keepBuffer: 4,
+        updateWhenZooming: false,
+        updateWhenIdle: true
     });
 
     // Satellite layer (using ESRI World Imagery - free for non-commercial use)
@@ -289,8 +294,10 @@ function initMap() {
     // Map click handler for adding stops
     state.map.on('click', handleMapClick);
 
-    // Try to get user's location
-    if (navigator.geolocation) {
+    // Try to get user's location (only when there is no saved trip to restore)
+    let hasSavedTrip = false;
+    try { hasSavedTrip = !!localStorage.getItem(TRIP_STORAGE_KEY); } catch (e) { /* ignore */ }
+    if (!hasSavedTrip && navigator.geolocation) {
         navigator.geolocation.getCurrentPosition(
             (position) => {
                 const { latitude, longitude } = position.coords;
@@ -417,6 +424,7 @@ function initEventListeners() {
             }
             input.checked = turningOn;
             option.classList.toggle('active', turningOn);
+            saveTripState();
 
             // Refresh itinerary trails, travel costs and AI advice if they are showing
             if (document.getElementById('itinerary-panel').style.display !== 'none') {
@@ -452,6 +460,8 @@ function initEventListeners() {
 
     // Add stop button
     document.getElementById('add-stop-btn').addEventListener('click', enableAddStopMode);
+    const clearTripBtn = document.getElementById('clear-trip-btn');
+    if (clearTripBtn) clearTripBtn.addEventListener('click', clearTrip);
 
     // POI categories
     document.querySelectorAll('.poi-category').forEach(cat => {
@@ -520,6 +530,108 @@ function initEventListeners() {
     });
 }
 
+
+// ========================================
+// TRIP PERSISTENCE + ROUTE SUMMARY
+// ========================================
+const TRIP_STORAGE_KEY = 'voyage.trip.v1';
+let restoringTrip = false;
+
+function saveTripState() {
+    if (restoringTrip) return;
+    try {
+        const data = {
+            stops: state.route.stops.map(s => ({ lat: s.lat, lon: s.lon, name: s.name })),
+            origin: state.currentOrigin, destination: state.currentDestination,
+            days: state.trip.days,
+            budget: Number.isFinite(state.trip.budget) ? state.trip.budget : null,
+            budgetUnlimited: !Number.isFinite(state.trip.budget),
+            styles: Array.from(state.selectedStyles),
+            categories: Array.from(state.selectedCategories)
+        };
+        localStorage.setItem(TRIP_STORAGE_KEY, JSON.stringify(data));
+    } catch (e) { /* storage unavailable */ }
+}
+
+function restoreTripState() {
+    let data = null;
+    try { data = JSON.parse(localStorage.getItem(TRIP_STORAGE_KEY)); } catch (e) { /* ignore */ }
+    if (!data || typeof data !== 'object') return;
+    restoringTrip = true;
+    try {
+        if (data.days) { state.trip.days = Math.max(1, Math.min(30, data.days)); document.getElementById('days-value').textContent = state.trip.days; }
+        if (Array.isArray(data.styles) && data.styles.length) {
+            state.selectedStyles = new Set(data.styles);
+            document.querySelectorAll('.style-option').forEach(el => {
+                const input = el.querySelector('input'); const on = state.selectedStyles.has(input.value);
+                input.checked = on; el.classList.toggle('active', on);
+            });
+        }
+        if (Array.isArray(data.categories) && data.categories.length) {
+            state.selectedCategories = new Set(data.categories);
+            document.querySelectorAll('.poi-category').forEach(el => {
+                const on = state.selectedCategories.has(el.dataset.category);
+                el.classList.toggle('active', on);
+                const input = el.querySelector('input'); if (input) input.checked = on;
+            });
+        }
+        if (data.budgetUnlimited || data.budget) {
+            document.getElementById('budget-unlimited').checked = !!data.budgetUnlimited;
+            if (data.budget) document.getElementById('budget-input').value = data.budget;
+            handleBudgetChange();
+        }
+        state.currentOrigin = data.origin || null;
+        state.currentDestination = data.destination || null;
+        if (state.currentOrigin) document.getElementById('origin-search').value = state.currentOrigin.name || '';
+        if (state.currentDestination) document.getElementById('destination-search').value = state.currentDestination.name || '';
+        const stops = Array.isArray(data.stops) ? data.stops.filter(s => Number.isFinite(s.lat) && Number.isFinite(s.lon)) : [];
+        stops.forEach((s, i) => addStop(s.lat, s.lon, s.name || 'Stop', i === 0 ? 'start' : i === stops.length - 1 ? 'end' : 'stop', true));
+        if (stops.length) {
+            const b = L.latLngBounds(stops.map(s => [s.lat, s.lon]));
+            state.map.fitBounds(b.pad(0.15));
+        }
+    } catch (e) { console.warn('Could not restore saved trip', e); }
+    restoringTrip = false;
+    updateStopsList();
+}
+
+function clearTrip() {
+    try { localStorage.removeItem(TRIP_STORAGE_KEY); } catch (e) { /* ignore */ }
+    state.route.stops.forEach(s => state.map.removeLayer(s.marker));
+    state.route.stops = []; state.markers.stops = [];
+    if (state.route.polyline) { state.map.removeLayer(state.route.polyline); state.route.polyline = null; }
+    state.route.actualDistance = null; state.route.actualDuration = null;
+    state.currentOrigin = null; state.currentDestination = null;
+    clearPOIMarkers();
+    document.getElementById('origin-search').value = '';
+    document.getElementById('destination-search').value = '';
+    ['itinerary-panel', 'cost-panel', 'ai-recommendation-card'].forEach(id => {
+        const el = document.getElementById(id); if (el) el.style.display = 'none';
+    });
+    const tp = document.getElementById('trip-plan'); if (tp) tp.innerHTML = '';
+    const ic = document.getElementById('itinerary-content'); if (ic) ic.innerHTML = '';
+    if (window.clearVoyageExtras) window.clearVoyageExtras();
+    updateStopsList();
+}
+
+function fmtRouteDuration(sec) {
+    const min = Math.round(sec / 60);
+    if (min < 60) return `${min} min`;
+    const h = Math.floor(min / 60), m = min % 60;
+    return m ? `${h}h ${m}m` : `${h}h`;
+}
+
+function updateRouteSummary() {
+    const el = document.getElementById('route-summary');
+    if (!el) return;
+    if (state.route.stops.length < 2) { el.textContent = ''; return; }
+    const km = state.route.actualDistance;
+    const sec = state.route.actualDuration;
+    if (km && sec) el.textContent = `🚗 ${Math.round(km).toLocaleString('en-IN')} km · about ${fmtRouteDuration(sec)} driving`;
+    else if (km) el.textContent = `📏 about ${Math.round(km).toLocaleString('en-IN')} km (straight-line estimate)`;
+    else el.textContent = 'Calculating route…';
+}
+
 // ========================================
 // SEARCH FUNCTIONALITY
 // ========================================
@@ -527,21 +639,51 @@ function initEventListeners() {
 const geocodeCache = new Map();
 const geocodeControllers = {};
 
+function cleanGeocodeResults(results, query) {
+    if (!Array.isArray(results)) return [];
+    const q = String(query || '').trim().toLowerCase();
+    const typeRank = { city: 0, town: 1, village: 2, suburb: 3, county: 4, state_district: 5, state: 6, administrative: 7 };
+    const seen = new Set();
+    const cleaned = [];
+    for (const r of results) {
+        const lat = parseFloat(r.lat), lon = parseFloat(r.lon);
+        if (!Number.isFinite(lat) || !Number.isFinite(lon)) continue;
+        const first = String(r.display_name || '').split(',')[0].trim().toLowerCase();
+        const idKey = `${r.osm_type || ''}/${r.osm_id || ''}`;
+        const placeKey = `${first}|${lat.toFixed(3)}|${lon.toFixed(3)}`;
+        if (seen.has(idKey) || seen.has(placeKey)) continue;
+        seen.add(idKey); seen.add(placeKey);
+        cleaned.push(r);
+    }
+    // Drop an administrative-area centroid (e.g. Jaipur district near Niwaru) when a
+    // same-named city/town result exists: the city node is the real centre.
+    const cities = cleaned.filter(r => ['city', 'town'].includes(r.type));
+    const filtered = cleaned.filter(r => !(r.type === 'administrative' && cities.some(c =>
+        String(c.display_name || '').split(',')[0].trim().toLowerCase() ===
+        String(r.display_name || '').split(',')[0].trim().toLowerCase() &&
+        Math.abs(parseFloat(c.lat) - parseFloat(r.lat)) < 1 &&
+        Math.abs(parseFloat(c.lon) - parseFloat(r.lon)) < 1)));
+    return filtered.sort((a, b) => {
+        const score = (r) => {
+            const first = String(r.display_name || '').split(',')[0].trim().toLowerCase();
+            return (first === q ? 0 : 100) + (typeRank[r.type] != null ? typeRank[r.type] * 10 : 50) - (Number(r.importance) || 0);
+        };
+        return score(a) - score(b);
+    }).slice(0, 5);
+}
+
 async function geocode(query, type) {
     const key = query.toLowerCase();
     if (geocodeCache.has(key)) return geocodeCache.get(key);
-
-    // Cancel any in-flight lookup of the same type so stale responses never overwrite newer ones
     if (geocodeControllers[type]) geocodeControllers[type].abort();
     const controller = new AbortController();
     geocodeControllers[type] = controller;
-
     const response = await fetch(
-        `${CONFIG.search.nominatimUrl}?format=json&q=${encodeURIComponent(query)}&limit=5`,
+        `${CONFIG.search.nominatimUrl}?format=jsonv2&q=${encodeURIComponent(query)}&limit=8&addressdetails=1`,
         { signal: controller.signal }
     );
-    const results = await response.json();
-    if (Array.isArray(results)) geocodeCache.set(key, results);
+    const results = cleanGeocodeResults(await response.json(), query);
+    geocodeCache.set(key, results);
     return results;
 }
 
@@ -723,6 +865,7 @@ function adjustDays(delta) {
     display.textContent = newDays;
 
     // Add animation
+    saveTripState();
     display.style.transform = 'scale(1.2)';
     setTimeout(() => {
         display.style.transform = 'scale(1)';
@@ -758,6 +901,7 @@ function handleBudgetChange() {
         chip.classList.toggle('active', !unlimited && Number(chip.dataset.budget) === value);
     });
 
+    saveTripState();
     // Filter visible POIs
     filterPOIsByBudget();
 
@@ -810,53 +954,48 @@ async function reverseGeocode(lat, lon) {
     }
 }
 
-function addStop(lat, lon, name, type = 'stop') {
-    const stopIndex = state.route.stops.length;
-    const markerLabel = String.fromCharCode(65 + stopIndex); // A, B, C, ...
-
-    // Create custom marker
-    const markerIcon = L.divIcon({
+function stopMarkerIcon(index, total) {
+    const label = String.fromCharCode(65 + index);
+    const type = index === 0 ? 'start' : index === total - 1 && total > 1 ? 'end' : 'stop';
+    return L.divIcon({
         className: 'stop-marker-icon',
-        html: `
-      <div class="stop-marker ${type}" style="
-        width: 36px;
-        height: 36px;
-        background: ${type === 'start' ? '#34d399' : type === 'end' ? '#f472b6' : '#6366f1'};
-        border-radius: 50%;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        color: white;
-        font-weight: 600;
-        font-size: 14px;
-        box-shadow: 0 4px 12px rgba(0,0,0,0.3);
-        border: 3px solid white;
-      ">${markerLabel}</div>
-    `,
-        iconSize: [36, 36],
-        iconAnchor: [18, 18]
+        html: `<div class="stop-marker ${type}" style="width:36px;height:36px;background:${type === 'start' ? '#34d399' : type === 'end' ? '#f472b6' : '#6366f1'};border-radius:50%;display:flex;align-items:center;justify-content:center;color:white;font-weight:600;font-size:14px;box-shadow:0 4px 12px rgba(0,0,0,0.3);border:3px solid white;">${label}</div>`,
+        iconSize: [36, 36], iconAnchor: [18, 18]
     });
+}
 
-    const marker = L.marker([lat, lon], { icon: markerIcon }).addTo(state.map);
+function relabelStops() {
+    const total = state.route.stops.length;
+    state.route.stops.forEach((stop, i) => {
+        stop.marker.setIcon(stopMarkerIcon(i, total));
+        stop.marker.setPopupContent(`<div class="poi-popup"><div class="poi-popup-header"><div class="poi-popup-icon landmark">📍</div><div class="poi-popup-info"><h4>${escapeHTML(stop.name)}</h4><div class="poi-popup-type">Stop ${String.fromCharCode(65 + i)}</div></div></div></div>`);
+    });
+    state.markers.stops = state.route.stops.map(s => s.marker);
+}
 
-    // Add popup
-    marker.bindPopup(`
-    <div class="poi-popup">
-      <div class="poi-popup-header">
-        <div class="poi-popup-icon landmark">📍</div>
-        <div class="poi-popup-info">
-          <h4>${name}</h4>
-          <div class="poi-popup-type">Stop ${markerLabel}</div>
-        </div>
-      </div>
-    </div>
-  `);
+// Insert a middle stop where it adds the least detour, so Ajmer lands
+// between Mumbai and Jaipur instead of after the destination.
+function insertionIndexFor(lat, lon) {
+    const stops = state.route.stops;
+    if (stops.length < 2) return stops.length;
+    let best = stops.length - 1, bestDetour = Infinity;
+    for (let i = 0; i < stops.length - 1; i++) {
+        const a = stops[i], b = stops[i + 1];
+        const detour = haversineDistance(a.lat, a.lon, lat, lon) +
+            haversineDistance(lat, lon, b.lat, b.lon) -
+            haversineDistance(a.lat, a.lon, b.lat, b.lon);
+        if (detour < bestDetour) { bestDetour = detour; best = i + 1; }
+    }
+    return best;
+}
 
-    // Store in state
-    state.route.stops.push({ lat, lon, name, marker });
-    state.markers.stops.push(marker);
-
-    // Update UI
+function addStop(lat, lon, name, type = 'stop', appendOnly = false) {
+    const marker = L.marker([lat, lon], { icon: stopMarkerIcon(0, 1) }).addTo(state.map);
+    marker.bindPopup('');
+    const stop = { lat, lon, name, marker };
+    const idx = (!appendOnly && type === 'stop') ? insertionIndexFor(lat, lon) : state.route.stops.length;
+    state.route.stops.splice(idx, 0, stop);
+    relabelStops();
     updateStopsList();
     updateRoute();
 }
@@ -880,43 +1019,19 @@ function updateStop(index, lat, lon, name) {
 
 function removeStop(index) {
     if (index < 0 || index >= state.route.stops.length) return;
-
-    // Remove marker from map
     const stop = state.route.stops[index];
     state.map.removeLayer(stop.marker);
-
-    // Remove from state
     state.route.stops.splice(index, 1);
-    state.markers.stops.splice(index, 1);
-
-    // Re-label remaining markers
-    state.route.stops.forEach((stop, i) => {
-        const label = String.fromCharCode(65 + i);
-        const type = i === 0 ? 'start' : 'stop';
-        stop.marker.setIcon(L.divIcon({
-            className: 'stop-marker-icon',
-            html: `
-        <div class="stop-marker ${type}" style="
-          width: 36px;
-          height: 36px;
-          background: ${type === 'start' ? '#34d399' : '#6366f1'};
-          border-radius: 50%;
-          display: flex;
-          align-items: center;
-          justify-content: center;
-          color: white;
-          font-weight: 600;
-          font-size: 14px;
-          box-shadow: 0 4px 12px rgba(0,0,0,0.3);
-          border: 3px solid white;
-        ">${label}</div>
-      `,
-            iconSize: [36, 36],
-            iconAnchor: [18, 18]
-        }));
-    });
-
-    // Update UI
+    if (state.route.stops.length) {
+        const first = state.route.stops[0], last = state.route.stops[state.route.stops.length - 1];
+        state.currentOrigin = { lat: first.lat, lon: first.lon, name: first.name };
+        state.currentDestination = state.route.stops.length > 1 ? { lat: last.lat, lon: last.lon, name: last.name } : null;
+        document.getElementById('origin-search').value = first.name || '';
+        document.getElementById('destination-search').value = state.currentDestination ? last.name || '' : '';
+    } else {
+        state.currentOrigin = null; state.currentDestination = null;
+    }
+    relabelStops();
     updateStopsList();
     updateRoute();
 }
@@ -934,6 +1049,8 @@ function updateStopsList() {
         </div>
       </li>
     `;
+        updateRouteSummary();
+        saveTripState();
         return;
     }
 
@@ -952,6 +1069,8 @@ function updateStopsList() {
       </li>
     `;
     }).join('');
+    updateRouteSummary();
+    saveTripState();
 }
 
 const osrmCache = new Map();
@@ -997,8 +1116,11 @@ async function updateRoute() {
         state.map.removeLayer(state.route.polyline);
     }
 
-    // Need at least 2 stops for a route
-    if (state.route.stops.length < 2) return;
+    if (state.route.stops.length < 2) {
+        state.route.actualDistance = null; state.route.actualDuration = null;
+        updateRouteSummary();
+        return;
+    }
 
     // Create baseline straight polyline from stops as loading fallback
     const latlngs = state.route.stops.map(stop => [stop.lat, stop.lon]);
@@ -1035,6 +1157,8 @@ async function updateRoute() {
         state.route.actualDuration = null;
     }
 
+    updateRouteSummary();
+    requestAnimationFrame(() => state.map && state.map.invalidateSize());
     // Auto-update itinerary cost calculator if it's already visible
     const itineraryPanel = document.getElementById('itinerary-panel');
     if (itineraryPanel && itineraryPanel.style.display !== 'none') {
@@ -1076,6 +1200,7 @@ function toggleCategory(element) {
     } else {
         state.selectedCategories.delete(category);
     }
+    saveTripState();
 }
 
 // ========================================
@@ -1093,7 +1218,17 @@ function showExploreError() {
     if (retry) retry.addEventListener('click', explorePlaces);
 }
 
+let exploreToken = 0;
+let exploreRunning = false;
 async function explorePlaces() {
+    if (exploreRunning) return;
+    exploreRunning = true;
+    const myToken = ++exploreToken;
+    try { return await explorePlacesInner(myToken); }
+    finally { if (myToken === exploreToken) exploreRunning = false; }
+}
+
+async function explorePlacesInner(myToken) {
     // Need at least one destination
     if (state.route.stops.length === 0 && !state.currentDestination) {
         alert('Please select a destination first');
@@ -1110,8 +1245,10 @@ async function explorePlaces() {
         setTimeout(() => { btn.innerHTML = spinnerHTML + 'Trying a faster server...'; }, 8000)
     ];
 
-    // Clear existing POI markers
+    // Clear existing POI markers and any old error card (never stack errors)
     clearPOIMarkers();
+    const oldContent = document.getElementById('itinerary-content');
+    if (oldContent) oldContent.innerHTML = '';
 
     // Get all search points (stops + intermediate points along the route)
     let searchPoints = [];
@@ -1140,10 +1277,11 @@ async function explorePlaces() {
         try {
             await fetchPOIsInBulk(searchPoints, categoriesArray);
         } catch (apiError) {
-            console.warn('Overpass API failed:', apiError);
-            showExploreError();
+            console.warn('Place data failed:', apiError);
+            if (myToken === exploreToken) showExploreError();
             return;
         }
+        if (myToken !== exploreToken) return;
 
         console.log(`Found ${state.markers.pois.length} POIs at ${searchPoints.length} locations`);
 
@@ -1161,8 +1299,6 @@ async function explorePlaces() {
         // Zoom to fit all POI markers
         zoomToFitPOIs(searchPoints[0]);
 
-        // Switch to satellite view for better visualization
-        switchToSatelliteView();
 
         // Generate and display itinerary
         generateItinerary(searchPoints);
@@ -1240,28 +1376,21 @@ function setCachedOverpass(query, json) {
     }
 }
 
+let overpassQueue = Promise.resolve();
+
 function fetchOverpass(query, servers, onError, options) {
     const cached = getCachedOverpass(query);
     if (cached) return Promise.resolve(cached);
-
-    const HEDGE_DELAY_MS = 2500;
-    // keep the client timeout just above the query's own server-side timeout
-    const TIMEOUT_MS = (options && options.timeoutMs) || 28000;
-    const controllers = [];
-    const starters = [];
-    const timers = [];
-    let finished = false;
-
-    const attempts = servers.map((url, i) => new Promise((resolve, reject) => {
-        const controller = new AbortController();
-        controllers.push(controller);
-        let started = false;
-
-        starters[i] = async () => {
-            if (started || finished) return;
-            started = true;
-            const killTimer = setTimeout(() => controller.abort(), TIMEOUT_MS);
-            timers.push(killTimer, setTimeout(() => starters[i + 1] && starters[i + 1](), HEDGE_DELAY_MS));
+    // Serialize: one Overpass request at a time. Hedging the same heavy query
+    // to four servers at once is what got us rate-limited / 502s.
+    const run = async () => {
+        const again = getCachedOverpass(query);
+        if (again) return again;
+        const perServerMs = Math.min((options && options.timeoutMs) || 20000, 20000);
+        let lastError = null;
+        for (const url of servers) {
+            const controller = new AbortController();
+            const kill = setTimeout(() => controller.abort(), perServerMs);
             try {
                 const response = await fetch(url, {
                     method: 'POST',
@@ -1271,30 +1400,105 @@ function fetchOverpass(query, servers, onError, options) {
                 if (!response.ok) throw new Error(`HTTP ${response.status} ${response.statusText}`);
                 const json = await response.json();
                 if (!json || !json.elements) throw new Error('Malformed Overpass response');
-                resolve(json);
+                setCachedOverpass(query, json);
+                return json;
             } catch (e) {
-                if (!finished) {
-                    onError(e.message);
-                    console.warn(`Failed to fetch from ${url}, trying next server...`, e);
-                    if (starters[i + 1]) starters[i + 1](); // fail fast to the next server
-                }
-                reject(e);
-            } finally {
-                clearTimeout(killTimer);
+                lastError = e;
+                if (onError) onError(e.message);
+                console.warn(`Overpass failed at ${url}, trying next server...`, e);
+            } finally { clearTimeout(kill); }
+        }
+        throw lastError || new Error('All Overpass servers failed');
+    };
+    const result = overpassQueue.then(run, run);
+    overpassQueue = result.catch(() => {});
+    return result;
+}
+
+// ---- Nominatim fallback (same OpenStreetMap data, lighter search) ----
+// Used only when Overpass is busy/down, so Explore/cravings still return
+// real places instead of an error. Sequential + cached to respect the
+// Nominatim usage policy (max ~1 request/second).
+const nominatimCache = new Map();
+let nominatimQueue = Promise.resolve();
+let lastNominatimAt = 0;
+
+function dedupePlaces(list) {
+    const seen = new Set(); const out = [];
+    for (const p of list || []) {
+        if (!p || !p.name || !Number.isFinite(p.lat) || !Number.isFinite(p.lon)) continue;
+        const key = `${String(p.name).trim().toLowerCase()}|${p.lat.toFixed(3)}|${p.lon.toFixed(3)}`;
+        const idKey = p.id ? String(p.id) : '';
+        if (seen.has(key) || (idKey && seen.has(idKey))) continue;
+        seen.add(key); if (idKey) seen.add(idKey);
+        out.push(p);
+    }
+    return out;
+}
+
+function searchPlacesNear(term, center, radiusMeters, limit, forcedTags) {
+    const cacheKey = `${String(term).toLowerCase()}|${center.lat.toFixed(3)},${center.lon.toFixed(3)}|${radiusMeters}|${limit}`;
+    if (nominatimCache.has(cacheKey)) return Promise.resolve(nominatimCache.get(cacheKey));
+    const run = async () => {
+        if (nominatimCache.has(cacheKey)) return nominatimCache.get(cacheKey);
+        const wait = Math.max(0, 1100 - (Date.now() - lastNominatimAt));
+        if (wait) await new Promise(r => setTimeout(r, wait));
+        lastNominatimAt = Date.now();
+        const dLat = radiusMeters / 111320;
+        const dLon = radiusMeters / (111320 * Math.max(0.2, Math.cos(center.lat * Math.PI / 180)));
+        const viewbox = `${center.lon - dLon},${center.lat + dLat},${center.lon + dLon},${center.lat - dLat}`;
+        const url = `${CONFIG.search.nominatimUrl}?format=jsonv2&q=${encodeURIComponent(term)}&limit=${limit || 20}&viewbox=${viewbox}&bounded=1&extratags=1`;
+        const res = await fetch(url);
+        if (!res.ok) throw new Error(`Nominatim HTTP ${res.status}`);
+        const data = await res.json();
+        const places = dedupePlaces((Array.isArray(data) ? data : []).map(it => {
+            const tags = Object.assign({}, it.extratags || {}, forcedTags || {});
+            tags.name = it.name || String(it.display_name || '').split(',')[0].trim();
+            if (it.type && !forcedTags) {
+                if (it.class === 'amenity') tags.amenity = it.type;
+                else if (it.class === 'tourism') tags.tourism = it.type;
+                else if (it.class === 'leisure') tags.leisure = it.type;
+                else if (it.class === 'shop') tags.shop = it.type;
+                else if (it.class === 'historic') tags.historic = it.type;
             }
-        };
-    }));
+            return {
+                id: `${it.osm_type || 'n'}/${it.osm_id || tags.name}`,
+                type: it.osm_type || 'node', lat: Number(it.lat), lon: Number(it.lon),
+                name: tags.name, tags
+            };
+        }).filter(p => haversineDistance(center.lat, center.lon, p.lat, p.lon) * 1000 <= radiusMeters * 1.15));
+        nominatimCache.set(cacheKey, places);
+        return places;
+    };
+    const result = nominatimQueue.then(run, run);
+    nominatimQueue = result.catch(() => {});
+    return result;
+}
 
-    starters[0]();
+const CATEGORY_SEARCH = {
+    food: ['restaurant', { amenity: 'restaurant' }],
+    cafe: ['cafe', { amenity: 'cafe' }],
+    dessert: ['ice cream', { amenity: 'ice_cream' }],
+    landmark: ['museum', { tourism: 'museum' }],
+    nature: ['park', { leisure: 'park' }],
+    adventure: ['zoo', { tourism: 'zoo' }],
+    nightlife: ['bar', { amenity: 'bar' }],
+    hotel: ['hotel', { tourism: 'hotel' }],
+    shop: ['mall', { shop: 'mall' }],
+    luxury: ['spa', { amenity: 'spa' }]
+};
 
-    return Promise.any(attempts).then(json => {
-        setCachedOverpass(query, json);
-        return json;
-    }).finally(() => {
-        finished = true;
-        timers.forEach(clearTimeout);
-        controllers.forEach(c => c.abort()); // cancel losers
-    });
+async function fetchCategoryPlacesFallback(center, categories, radiusMeters) {
+    const all = [];
+    for (const cat of categories) {
+        const spec = CATEGORY_SEARCH[cat];
+        if (!spec) continue;
+        try {
+            const places = await searchPlacesNear(spec[0], center, radiusMeters || 7000, 25, spec[1]);
+            places.forEach(p => all.push(Object.assign({}, p, { fallbackCategory: cat })));
+        } catch (e) { console.warn('Nominatim fallback failed for', cat, e); }
+    }
+    return dedupePlaces(all);
 }
 
 async function fetchPOIsInBulk(searchPoints, categories) {
@@ -1348,7 +1552,7 @@ async function fetchPOIsInBulk(searchPoints, categories) {
         });
 
         uniqueLocations.forEach(point => {
-            const radius = uniqueLocations.length > 2 ? 1500 : (CONFIG.poi?.searchRadius || 2500);
+            const radius = uniqueLocations.length > 2 ? 1500 : (CONFIG.poi?.searchRadius || 3000);
             const scope = `(around:${radius},${point.lat.toFixed(6)},${point.lon.toFixed(6)})`;
             categories.forEach(category => {
                 const statements = getQLStatementsForCategory(category, scope);
@@ -1362,11 +1566,11 @@ async function fetchPOIsInBulk(searchPoints, categories) {
     if (!unionBlock) return;
 
     const query = `
-    [out:json][timeout:25];
+    [out:json][timeout:20];
     (
       ${unionBlock}
     );
-    out body 100;
+    out body 60;
   `;
 
     // Try primary and fallback Overpass servers (hedged: the next server starts early
@@ -1397,7 +1601,14 @@ async function fetchPOIsInBulk(searchPoints, categories) {
             }
         });
     } else {
-        throw new Error(`All Overpass servers failed or timed out. Last error: ${errorDetails}`);
+        // Overpass busy/down: fall back to Nominatim around the destination
+        const dest = state.currentDestination || state.route.stops[state.route.stops.length - 1] || searchPoints[searchPoints.length - 1];
+        const fallback = dest ? await fetchCategoryPlacesFallback(dest, categories, 7000) : [];
+        if (!fallback.length) {
+            throw new Error(`All place servers failed or timed out. Last error: ${errorDetails}`);
+        }
+        console.log(`Overpass unavailable; showing ${fallback.length} real places from Nominatim fallback`);
+        fallback.forEach(poi => createPOIMarker(poi, poi.fallbackCategory || getCategoryForElement(poi) || categories[0]));
     }
 }
 
