@@ -278,10 +278,54 @@ return { meet: sanitizeMeet(meet, { keepIncomplete: true }), changes };
             .slice(0, 8);
     }
 
+
+    // Exact Web-Mercator fit for the meet-up pins. Leaflet's default
+    // integer zoomSnap is the Arabia-to-China bug: the example pins
+    // (Bengaluru 12.97N to Manali 32.24N) need zoom ~5.9 on a desktop
+    // map, fitBounds snaps DOWN to 5, and at zoom 5 a ~1520px-wide map
+    // shows ~67 degrees of longitude. Computing the fractional zoom
+    // (snapped down to the map's 0.25 zoomSnap, so pins always fit)
+    // frames India instead. Pure + unit-tested.
+    function meetFitView(pts, size, opts) {
+        const clean = (pts || []).map((p) => Array.isArray(p)
+            ? { lat: Number(p[0]), lon: Number(p[1]) }
+            : { lat: Number(p && p.lat), lon: Number(p && (p.lon != null ? p.lon : p.lng)) })
+            .filter((p) => Number.isFinite(p.lat) && Number.isFinite(p.lon)
+                && Math.abs(p.lat) <= 85 && Math.abs(p.lon) <= 180);
+        if (!clean.length || !size || !(size.x > 0) || !(size.y > 0)) return null;
+        const pad = opts && Number.isFinite(opts.padding) ? opts.padding : 28;
+        const maxZoom = opts && Number.isFinite(opts.maxZoom) ? opts.maxZoom : 8;
+        const proj = (p) => {
+            const r = p.lat * Math.PI / 180;
+            return {
+                x: (p.lon + 180) / 360,
+                y: (1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2
+            };
+        };
+        const xy = clean.map(proj);
+        const minX = Math.min(...xy.map((q) => q.x)), maxX = Math.max(...xy.map((q) => q.x));
+        const minY = Math.min(...xy.map((q) => q.y)), maxY = Math.max(...xy.map((q) => q.y));
+        const availX = Math.max(40, size.x - pad * 2), availY = Math.max(40, size.y - pad * 2);
+        const scaleX = maxX > minX ? availX / (256 * (maxX - minX)) : Infinity;
+        const scaleY = maxY > minY ? availY / (256 * (maxY - minY)) : Infinity;
+        let zoom = Math.log2(Math.min(scaleX, scaleY));
+        if (!Number.isFinite(zoom)) zoom = maxZoom;
+        zoom = Math.min(maxZoom, Math.floor(zoom * 4) / 4); // snap down: pins fit
+        const cx = (minX + maxX) / 2, cy = (minY + maxY) / 2;
+        const center = {
+            lat: Math.atan(Math.sinh(Math.PI * (1 - 2 * cy))) * 180 / Math.PI,
+            lon: cx * 360 - 180
+        };
+        return { center, zoom, bounds: {
+            south: Math.min(...clean.map((p) => p.lat)), north: Math.max(...clean.map((p) => p.lat)),
+            west: Math.min(...clean.map((p) => p.lon)), east: Math.max(...clean.map((p) => p.lon))
+        } };
+    }
+
     const pure = {
         sanitizeMeet, sanitizeTraveller, slimPlace, haversineKm, estimateLeg,
         budgetSummary, mergeMeet, sameMeeting, isCompleteTraveller, isQualitySpot, rankSpots, todayISO, MAX_TRAVELLERS,
-        parseBudgetInput, applyTravellerEdit
+        parseBudgetInput, applyTravellerEdit, meetFitView
     };
     if (typeof document === 'undefined') {
         if (typeof module !== 'undefined' && module.exports) module.exports = pure;
@@ -655,9 +699,10 @@ renderPhases(summaries);
             if (size && (size.x < 80 || size.y < 80)) return; // layout not settled; deferred fit retries
             map.stop();
             map.invalidateSize({ pan: false });
-            const bounds = L.latLngBounds(pts);
-            map.fitBounds(bounds.pad(0.08), { animate: false, padding: [36, 36], maxZoom: 8 });
-            if (map.getZoom() < 5) map.setView(bounds.getCenter(), 5, { animate: false });
+            // Fractional exact fit (see meetFitView): integer-zoom
+            // fitBounds snapped this to zoom 5 = Arabia-to-China.
+            const view = meetFitView(pts, map.getSize(), { padding: 28, maxZoom: 8 });
+            if (view) map.setView([view.center.lat, view.center.lon], view.zoom, { animate: false });
         };
         doFit();
         requestAnimationFrame(doFit);

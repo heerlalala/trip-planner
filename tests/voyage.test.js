@@ -266,6 +266,43 @@ async function main() {
         assert.strictEqual(v1Decoded.m, null);
     });
 
+
+    await check('meetFitView frames example pins at India scale, not Arabia-China', () => {
+        const pts = [[28.6139, 77.209], [19.076, 72.8777], [12.9716, 77.5946],
+            [17.385, 78.4867], [32.2396, 77.1887]];
+        // Desktop map beside 400px sidebar at 1920x959.
+        const v = meet.meetFitView(pts, { x: 1520, y: 959 });
+        assert.ok(v, 'view computed');
+        // Exact fit is ~5.9; integer snap to 5 showed ~67deg longitude.
+        assert.ok(v.zoom >= 5.5 && v.zoom <= 6, 'zoom ' + v.zoom);
+        const lngSpan = 1520 / (256 * 2 ** v.zoom) * 360;
+        assert.ok(lngSpan < 45, 'visible longitude span ' + lngSpan);
+        assert.ok(v.center.lat > 20 && v.center.lat < 25, v.center);
+        assert.ok(v.center.lon > 73 && v.center.lon < 78, v.center);
+        assert.deepStrictEqual(
+            [v.bounds.south, v.bounds.north, v.bounds.west, v.bounds.east],
+            [12.9716, 32.2396, 72.8777, 78.4867]);
+        // Every pin projects inside the padded viewport at this zoom.
+        const proj = (lat, lon) => {
+            const r = lat * Math.PI / 180, w = 256 * 2 ** v.zoom;
+            return [(lon + 180) / 360 * w,
+                (1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2 * w];
+        };
+        const [cx, cy] = proj(v.center.lat, v.center.lon);
+        for (const [lat, lon] of pts) {
+            const [x, y] = proj(lat, lon);
+            assert.ok(Math.abs(x - cx) <= 1520 / 2 - 28 + 1, 'pin x inside');
+            assert.ok(Math.abs(y - cy) <= 959 / 2 - 28 + 1, 'pin y inside');
+        }
+        // Phone-size map still fits all pins (lower fractional zoom).
+        const m = meet.meetFitView(pts, { x: 390, y: 700 });
+        assert.ok(m.zoom >= 5 && m.zoom < v.zoom, 'mobile zoom ' + m.zoom);
+        // Junk/stray points are rejected, never widen the frame.
+        const junk = meet.meetFitView([...pts, [999, 999], [NaN, 0]], { x: 1520, y: 959 });
+        assert.strictEqual(junk.zoom, v.zoom);
+        assert.strictEqual(meet.meetFitView([], { x: 800, y: 600 }), null);
+    });
+
     // --- Events backend ----------------------------------------------------
     await check('validateQuery: defaults, caps, rejects junk', () => {
         assert.ok(events.validateQuery({}).error);

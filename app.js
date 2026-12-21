@@ -270,7 +270,11 @@ function initMap() {
     state.map = L.map('map', {
         center: CONFIG.map.defaultCenter,
         zoom: CONFIG.map.defaultZoom,
-        zoomControl: true
+        zoomControl: true,
+        // Fractional zoom: integer snapping made tall India-wide fits
+        // (Bengaluru->Manali) drop a whole zoom level to Arabia-China.
+        zoomSnap: 0.25,
+        zoomDelta: 0.5
     });
 
     // Create tile layers

@@ -3114,3 +3114,21 @@ h4 {
 .plan-actions button, .plan-actions a, .plan-header-actions button {
     white-space: normal; overflow-wrap: break-word;
 }
+
+/* Final live-test fix: itinerary header meta must wrap, never clip.
+   The actions row squeezed the title/meta column and nowrap chunks
+   overflowed the sidebar (overflow-x:hidden cut "local d..."). Meta
+   now gets the full card width and wraps chunk-by-chunk. */
+.plan-header { flex-wrap: wrap; max-width: 100%; box-sizing: border-box; }
+.plan-header > div:first-child { flex: 1 1 100%; min-width: 0; max-width: 100%; box-sizing: border-box; }
+.plan-title-main { white-space: normal; overflow-wrap: break-word; }
+.plan-meta {
+    display: flex; flex-wrap: wrap; align-items: baseline;
+    column-gap: 0.35em; row-gap: 2px;
+    max-width: 100%; box-sizing: border-box; overflow-wrap: break-word;
+}
+.plan-meta-chunk { white-space: normal; overflow-wrap: break-word; min-width: 0; }
+.plan-meta-sep { white-space: normal; }
+.plan-day-summary { display: flex; flex-wrap: wrap; column-gap: 0.35em; row-gap: 2px; max-width: 100%; box-sizing: border-box; }
+.plan-day-summary .plan-meta-chunk { white-space: normal; }
+.plan-header-actions { flex: 1 1 100%; justify-content: flex-start; }
