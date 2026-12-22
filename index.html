@@ -7,7 +7,7 @@
   <meta name="description"
     content="Plan your perfect trip with interactive maps, route planning, and discover amazing places along the way. From economy to luxury, find spots that match your budget.">
   <title>Voyage — Smart Trip Planner</title>
-  <meta name="theme-color" content="#463c5e"><meta property="og:title" content="Voyage — Smart Trip Planner">
+  <meta name="referrer" content="strict-origin-when-cross-origin"><meta name="theme-color" content="#463c5e"><meta property="og:title" content="Voyage — Smart Trip Planner">
   <meta property="og:description" content="Plan the whole trip together: routes, timed itinerary, cravings, events on your dates, group wishlist and budgets.">
   <meta property="og:type" content="website"><meta name="twitter:card" content="summary">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E🧭%3C/text%3E%3C/svg%3E">
@@ -32,7 +32,7 @@
 
   <!-- App Styles -->
   <!-- Bump ?v= on every deploy so browsers never mix new/old JS -->
-  <link rel="stylesheet" href="styles.css?v=20261223c">
+  <link rel="stylesheet" href="styles.css?v=20261223d">
 </head>
 
 <body>
@@ -67,7 +67,7 @@
           </div>
           <!-- From (Origin) -->
           <div class="form-group origin-group">
-            <label class="form-label">From</label>
+            <label class="form-label" for="origin-search">From</label>
             <div class="search-input-wrapper">
               <span class="search-icon">🟢</span>
               <input type="text" id="origin-search" class="form-input" placeholder="Starting location..."
@@ -77,7 +77,7 @@
           </div>
           <!-- To (Destination) -->
           <div class="form-group destination-group">
-            <label class="form-label">To</label>
+            <label class="form-label" for="destination-search">To</label>
             <div class="search-input-wrapper">
               <span class="search-icon">🔴</span>
               <input type="text" id="destination-search" class="form-input" placeholder="Where are you going?"
@@ -568,15 +568,15 @@
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" defer></script>
 
   <!-- App Script -->
-  <script src="app.js?v=20261223c" defer></script>
-  <script src="planner.js?v=20261223c" defer></script>
+  <script src="app.js?v=20261223d" defer></script>
+  <script src="planner.js?v=20261223d" defer></script>
   <script>window.VOYAGE_EVENTS_API_URL = window.VOYAGE_EVENTS_API_URL || '';</script>
-  <script src="meet.js?v=20261223c" defer></script>
-  <script src="group.js?v=20261223c" defer></script>
+  <script src="meet.js?v=20261223d" defer></script>
+  <script src="group.js?v=20261223d" defer></script>
   <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js" defer></script>
-  <script src="voyage-plus.js?v=20261223c" defer></script>
-  <script src="voyage-fixes.js?v=20261223c" defer></script>
-  <script src="voyage-final.js?v=20261223c" defer></script>
+  <script src="voyage-plus.js?v=20261223d" defer></script>
+  <script src="voyage-fixes.js?v=20261223d" defer></script>
+  <script src="voyage-final.js?v=20261223d" defer></script>
 </body>
 
 </html>

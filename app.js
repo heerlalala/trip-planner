@@ -912,8 +912,8 @@ function displaySearchResults(results, type = 'destination') {
     <div class="search-result-item" data-index="${index}" data-type="${type}">
       <span class="search-result-icon">${type === 'origin' ? '🟢' : '🔴'}</span>
       <div class="search-result-info">
-        <div class="search-result-name">${result.display_name.split(',')[0]}</div>
-        <div class="search-result-address">${result.display_name}</div>
+        <div class="search-result-name">${escapeHTML(result.display_name.split(',')[0])}</div>
+        <div class="search-result-address">${escapeHTML(result.display_name)}</div>
       </div>
     </div>
   `).join('');
@@ -2186,10 +2186,10 @@ function zoomToFitPOIs(center) {
 function buildTrailStop(poi, label, color) {
     return `
                 <div style="display: flex; align-items: center; gap: var(--space-sm); background: rgba(255, 255, 255, 0.03); padding: 8px 12px; border-radius: var(--border-radius-sm); border-left: 3px solid ${color};">
-                    <span style="font-size: 1.1rem;">${poi.icon}</span>
+                    <span style="font-size: 1.1rem;">${escapeHTML(poi.icon)}</span>
                     <div style="display: flex; flex-direction: column;">
                         <span style="font-size: 0.7rem; font-weight: 700; color: ${color}; text-transform: uppercase;">${label}</span>
-                        <span style="font-size: 0.8rem; color: var(--text-primary); font-weight: 500;">${poi.name}</span>
+                        <span style="font-size: 0.8rem; color: var(--text-primary); font-weight: 500;">${escapeHTML(poi.name)}</span>
                     </div>
                 </div>
             `;
@@ -2268,9 +2268,9 @@ function generateItinerary(searchPoints) {
         const nTrav = (meetCtx.travellers || []).length;
         html += `
         <div class="itinerary-route-info">
-            <div class="itinerary-route-stat">📍 Meet in ${meetCtx.name}</div>
+            <div class="itinerary-route-stat">📍 Meet in ${escapeHTML(meetCtx.name)}</div>
             <div class="itinerary-route-stat">👥 ${nTrav} traveller${nTrav === 1 ? '' : 's'}</div>
-            <div class="itinerary-route-stat">📅 ${meetCtx.days} days together${meetCtx.onward ? ' · then ' + meetCtx.onward.name : ''}</div>
+            <div class="itinerary-route-stat">📅 ${meetCtx.days} days together${meetCtx.onward ? ' · then ' + escapeHTML(meetCtx.onward.name) : ''}</div>
         </div>
     `;
     } else {
@@ -2337,7 +2337,7 @@ function generateItinerary(searchPoints) {
                 <div class="itinerary-place">
                     <span class="itinerary-place-icon">🟢</span>
                     <div class="itinerary-place-info">
-                        <div class="itinerary-place-name">${state.route.stops[0].name || 'Start'}</div>
+                        <div class="itinerary-place-name">${escapeHTML(state.route.stops[0].name || 'Start')}</div>
                         <div class="itinerary-place-type">Starting Point</div>
                     </div>
                 </div>
@@ -2349,10 +2349,10 @@ function generateItinerary(searchPoints) {
             const typeName = POI_TYPES[poi.category]?.name || 'Place';
             html += `
                 <div class="itinerary-place">
-                    <span class="itinerary-place-icon">${poi.icon}</span>
+                    <span class="itinerary-place-icon">${escapeHTML(poi.icon)}</span>
                     <div class="itinerary-place-info">
-                        <div class="itinerary-place-name">${poi.name}</div>
-                        <div class="itinerary-place-type">${typeName}</div>
+                        <div class="itinerary-place-name">${escapeHTML(poi.name)}</div>
+                        <div class="itinerary-place-type">${escapeHTML(typeName)}</div>
                     </div>
                 </div>
             `;
@@ -2365,7 +2365,7 @@ function generateItinerary(searchPoints) {
                 <div class="itinerary-place">
                     <span class="itinerary-place-icon">🔴</span>
                     <div class="itinerary-place-info">
-                        <div class="itinerary-place-name">${lastStop.name || 'Destination'}</div>
+                        <div class="itinerary-place-name">${escapeHTML(lastStop.name || 'Destination')}</div>
                         <div class="itinerary-place-type">Final Destination</div>
                     </div>
                 </div>

@@ -1,7 +1,7 @@
 /* Voyage top fixes: clean start, Route/Meet-up modes, tabs, pin cap. */
 (function(){'use strict';
 const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
-const iso=d=>d.toISOString().slice(0,10);
+const iso=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
 function future(days){const d=new Date();d.setDate(d.getDate()+days);return iso(d)}
 document.addEventListener('DOMContentLoaded',()=>{
  const content=$('.sidebar-content'); if(!content)return;
@@ -49,7 +49,7 @@ document.addEventListener('DOMContentLoaded',()=>{
  });
  // Future dates, never past; clear stale example identity on clean route start
  ['meet-start','events-start'].forEach(id=>{const el=document.getElementById(id);if(!el)return;el.min=iso(new Date());if(!el.value||el.value<iso(new Date()))el.value=future(14)});
- const gn=$('#group-name'); if(gn&&gn.value==='Heer'&&mode==='route')gn.value='';
+ const gn=$('#group-name'); 
  // When itinerary appears, jump to Itinerary tab once
  let jumped=false;
  new MutationObserver(()=>{const p=$('#itinerary-panel');if(p&&p.style.display!=='none'&&p.textContent.includes('Your')&&!jumped){jumped=true;tab='itinerary';apply()}}).observe(content,{childList:true,subtree:true,attributes:true,attributeFilter:['style']});

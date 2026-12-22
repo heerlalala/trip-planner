@@ -26,7 +26,7 @@
     /* Text Colors */
     --text-primary: #f8fafc;
     --text-secondary: #94a3b8;
-    --text-muted: #64748b;
+    --text-muted: #9aa8c2;
 
     /* Budget Colors */
     --budget-economy: #22c55e;
@@ -3182,3 +3182,8 @@ h4 {
 .voyage-confirm-card ul{list-style:none;padding:0;margin:10px 0;display:grid;gap:6px}
 @media print{.sidebar-toggle-btn,.mobile-menu-toggle,.vf-tabs,.leaflet-control{display:none!important}.sidebar{width:100%!important;position:static!important}.app-container{display:block!important}}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
+
+/* Audit polish */
+.app-container{height:100dvh}
+@media(max-width:768px){input,select,textarea{font-size:16px!important}.vf-tabs button,.vp-tab,.budget-chip{min-height:44px}}
+.style-option:focus-within,.poi-category:focus-within{outline:3px solid #f2c14e;outline-offset:2px}
