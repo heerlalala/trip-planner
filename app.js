@@ -2435,7 +2435,7 @@ function renderTravelCostsAndAIAdvice() {
     costContent.classList.toggle('no-budget', !hasBudgetLimit); // hides budget meters when unlimited
     const selectedStyles = getSelectedStyles();
 
-    const formatINR = (val) => '₹' + Math.round(val).toLocaleString('en-IN');
+    const formatINR = (val) => '~₹' + Math.round(val).toLocaleString('en-IN');
 
     // Show panels
     aiCard.style.display = 'block';
@@ -2624,7 +2624,7 @@ function renderTravelCostsAndAIAdvice() {
             }
         }
 
-        costContent.innerHTML = `
+        costContent.innerHTML = `<p class="style-hint">Rough planning estimates only — not live fares. Check providers in Compare for real prices/times.</p>
             <div class="transit-card">
                 <div class="transit-header">
                     <div class="transit-type">

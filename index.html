@@ -28,7 +28,7 @@
 
   <!-- App Styles -->
   <!-- Bump ?v= on every deploy so browsers never mix new/old JS -->
-  <link rel="stylesheet" href="styles.css?v=20261223a">
+  <link rel="stylesheet" href="styles.css?v=20261223b">
 </head>
 
 <body>
@@ -279,7 +279,7 @@
           </div>
           <p class="events-intro">Share this trip as a link. Friends can add their must-dos and heart ideas, then send the updated link back — no account needed. Anyone with the link can see the trip, so share it only with your people.</p>
           <label class="group-name-label">Your name
-            <input type="text" id="group-name" maxlength="30" placeholder="e.g. Heer" autocomplete="name">
+            <input type="text" id="group-name" maxlength="30" placeholder="Your name" autocomplete="name">
           </label>
           <div class="group-share-row">
             <button type="button" class="craving-go" id="group-copy">🔗 Copy share link</button>
@@ -314,7 +314,7 @@
           <div id="meet-body" style="display:none">
             <div class="meet-grid">
               <label>Meeting city
-                <span class="meet-row"><input type="text" id="meet-city-input" maxlength="60" placeholder="Delhi" aria-label="Meeting city" autocomplete="off">
+                <span class="meet-row"><input type="text" id="meet-city-input" maxlength="60" placeholder="Meeting city" aria-label="Meeting city" autocomplete="off">
                 <button type="button" class="craving-go" id="meet-city-search">Search</button></span>
               </label>
               <label>Together from <input type="date" id="meet-start"></label>
@@ -330,7 +330,7 @@
             <div id="meet-travellers"></div>
             <div class="meet-grid">
               <label>Onward together (optional)
-                <span class="meet-row"><input type="text" id="meet-onward-input" maxlength="60" placeholder="Manali" aria-label="Onward destination" autocomplete="off">
+                <span class="meet-row"><input type="text" id="meet-onward-input" maxlength="60" placeholder="Onward place (optional)" aria-label="Onward destination" autocomplete="off">
                 <button type="button" class="craving-go" id="meet-onward-search">Search</button></span>
               </label>
               <label>Onward days <input type="number" id="meet-onward-days" min="0" max="30" placeholder="3"></label>
@@ -468,7 +468,7 @@
         <div class="glass-card cost-panel" id="cost-panel" style="display: none;">
           <div class="glass-card-header">
             <div class="icon">🎟️</div>
-            <h3>Travel Cost Estimator</h3>
+            <h3>Travel Cost Guide — rough estimates, not fares</h3>
           </div>
           <div id="cost-content" class="cost-content">
             <!-- Cost estimations by method will be generated here -->
@@ -563,13 +563,14 @@
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" defer></script>
 
   <!-- App Script -->
-  <script src="app.js?v=20261223a" defer></script>
-  <script src="planner.js?v=20261223a" defer></script>
+  <script src="app.js?v=20261223b" defer></script>
+  <script src="planner.js?v=20261223b" defer></script>
   <script>window.VOYAGE_EVENTS_API_URL = window.VOYAGE_EVENTS_API_URL || '';</script>
-  <script src="meet.js?v=20261223a" defer></script>
-  <script src="group.js?v=20261223a" defer></script>
+  <script src="meet.js?v=20261223b" defer></script>
+  <script src="group.js?v=20261223b" defer></script>
   <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js" defer></script>
-  <script src="voyage-plus.js?v=20261223a" defer></script>
+  <script src="voyage-plus.js?v=20261223b" defer></script>
+  <script src="voyage-fixes.js?v=20261223b" defer></script>
 </body>
 
 </html>

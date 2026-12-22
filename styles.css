@@ -3168,3 +3168,11 @@ h4 {
 .vp-highlight{padding:10px;border-radius:12px;background:rgba(255,255,255,.08);margin:8px 0}#vp-map{height:280px;border-radius:14px;overflow:hidden}
 #voyage-plus-card .form-input{width:100%;margin-top:6px;box-sizing:border-box}
 @media(max-width:640px){#vp-map{height:220px}.vp-row{flex-direction:column}}
+
+/* Voyage top fixes */
+.voyage-fixes-bar{position:sticky;top:0;z-index:30;background:rgba(20,18,40,.96);padding:10px;border-radius:16px;margin-bottom:12px}
+.vf-row{display:flex;gap:8px;margin-bottom:8px}.vf-row button,.vf-tabs button{flex:1;border:1px solid rgba(255,255,255,.25);background:rgba(255,255,255,.08);color:#fff;border-radius:999px;padding:8px 6px;cursor:pointer;font:inherit;font-size:.85rem}
+.vf-mode.active,.vf-tabs button.active{background:linear-gradient(135deg,#ff8fab,#8ec5fc);color:#1b1533;font-weight:700}
+.vf-tabs{display:flex;gap:6px;flex-wrap:wrap}.vf-note{color:#cfc9e8;font-size:.8rem;margin:8px 2px 0}
+.fix-warnings-btn{width:100%;margin:8px 0;padding:10px;border-radius:12px;border:0;background:#ffd166;color:#332200;font-weight:700;cursor:pointer}
+.vf-pin-badge{position:fixed;right:14px;bottom:14px;z-index:999;background:#1b1533;color:#fff;padding:8px 12px;border-radius:999px;font-size:.82rem;box-shadow:0 4px 18px rgba(0,0,0,.35)}

@@ -366,7 +366,7 @@
             cover: coverFromList(GROUP_PRESETS.family),
             pace: 'balanced',
             startTime: '08:30',
-            startDate: todayISO()
+            startDate: (()=>{const d=new Date();d.setDate(d.getDate()+7);return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`})()
         };
     }
 
@@ -380,7 +380,7 @@
                     cover: saved.cover && typeof saved.cover === 'object' ? saved.cover : base.cover,
                     pace: ['relaxed', 'balanced', 'packed'].includes(saved.pace) ? saved.pace : base.pace,
                     startTime: /^\d{1,2}:\d{2}$/.test(saved.startTime) ? saved.startTime : base.startTime,
-                    startDate: base.startDate // always default to today
+                    startDate: (saved.startDate && saved.startDate >= todayISO()) ? saved.startDate : base.startDate
                 };
             }
         } catch (e) { /* ignore */ }
@@ -433,7 +433,10 @@
         }
 
         slots.sort((a, b) => a.time - b.time);
-        const list = slots.filter((s) => s.time >= start + 30);
+        let list = slots.filter((s) => s.time >= start + 30);
+        const cap = pace === 'relaxed' ? 5 : pace === 'balanced' ? 6 : 8;
+        for (const drop of ['cafe','dessert','nightlife']) { if (list.length<=cap) break; list=list.filter(s=>s.key!==drop); }
+        list = list.slice(0, cap);
 
         if (c.stay && nDays > 1 && dayIdx < nDays - 1) {
             list.push({ key: 'hotel', label: 'Overnight stay', emoji: '🏨', time: 23 * 60, dwell: 0, cats: ['hotel'], overnight: true });
@@ -508,7 +511,13 @@
         const dest = anchors[anchors.length - 1];
 
         for (let d = 0; d < nDays; d++) {
-            const slots = buildSlotTemplate(prefs, d, nDays);
+            let slots = buildSlotTemplate(prefs, d, nDays);
+            if (d===0 && ctx.durationMin>=360 && ctx.anchors.length>=2) {
+                const arrival = startMin + ctx.durationMin;
+                const after = slots.filter(s=>s.overnight || s.time >= arrival-90);
+                slots = after.length ? after : slots.filter(s=>['dinner','hotel'].includes(s.key));
+                ctx.travelDayNote = `Day 1 is mostly travel (~${Math.round(ctx.durationMin/60)}h) — only evening stops are planned after arrival.`;
+            }
             const regular = slots.filter((s) => !s.overnight);
             const last = regular[regular.length - 1];
             const dayEnd = last ? last.time + last.dwell : startMin + 600;
@@ -553,10 +562,17 @@
         let s = d + catIdx * 3;
         if (!slot.overnight) {
             const st = openStatus(c.tags, wd, slot.time % 1440, false);
-            if (st.state === 'closed') s += 40;
+            if (st.state === 'closed') return Infinity; // never schedule known-closed
             else if (st.state === 'unknown') s += 1.5;
             else s -= 1;
         }
+        const nm=(c.name||'').toLowerCase();
+        if (/parking|paan|pan shop|betel/.test(nm)) return Infinity;
+        if (!slot.overnight && /hostel|backpacker/.test(nm)) return Infinity;
+        if (/zoo/.test(nm)) s += 6;
+        if (c.tags.wikidata || c.tags.wikipedia) s -= 5;
+        if (/fort|palace|mahal|museum|temple|bazaar|market|garden|lake|beach|church|mosque|tomb|gate|tower|falls|park/.test(nm)) s -= 2.5;
+        if (['attraction','museum','viewpoint'].includes(c.tags.tourism)) s -= 2;
         if (c.tags.cuisine) s -= 0.4;
         if (c.tags.website || c.tags['contact:website']) s -= 0.3;
         if (c.tags.phone || c.tags['contact:phone']) s -= 0.2;
@@ -1293,6 +1309,7 @@
 
             const warnings = [];
             if (usedFallback) warnings.push('This plan is centred on your destination for speed. Tap Try again later for places along the whole route.');
+            if (ctx.travelDayNote) warnings.push(ctx.travelDayNote);
             if (ctx.requestedDays > MAX_PLAN_DAYS) {
                 warnings.push(`Your trip is ${ctx.requestedDays} days; the plan covers the first ${MAX_PLAN_DAYS}.`);
             }
@@ -1409,6 +1426,7 @@
       <div class="plan-day">${dayHTML(days[plan.active])}</div>
       ${base}
       ${warnings.map((w) => `<div class="plan-warning">⚠️ ${esc(w)}</div>`).join('')}
+      ${warnings.length?'<button type="button" class="fix-warnings-btn" data-plan-action="fix-warnings">✨ Fix warnings — drop closed / too-late stops</button>':''}
       <div class="plan-footnote">Drive times are typical road estimates (no live traffic). Places and hours come from OpenStreetMap, so ratings aren’t shown; use 🗺️ Google Maps for reviews, and call ahead for important bookings.</div>`;
     }
 
@@ -1542,6 +1560,7 @@
         else if (act === 'copy') copyPlan(btn);
         else if (act === 'swap') swapItem(d, i);
         else if (act === 'remove') removeItem(d, i);
+        else if (act === 'fix-warnings') { plan.days.forEach(day=>{ day.items=day.items.filter(it=>it.kind!=='stop'||it.overnight||(!(it.status&&it.status.state==='closed') && (it.depart||0)<=23*60+30)); }); Promise.all(plan.days.map(day=>refreshDay(day,plan.prefs))).then(()=>{renderPlan();drawPlan();savePlanCache();}); }
         else if (act === 'focus') {
             const it = plan.days[d].items[i];
             state.map.flyTo([it.lat, it.lon], 16, { duration: 0.8 });
