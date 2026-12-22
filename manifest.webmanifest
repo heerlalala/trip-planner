@@ -1,0 +1,12 @@
+{
+  "name": "Voyage — Smart Trip Planner",
+  "short_name": "Voyage",
+  "description": "Plan the whole trip together: routes, timed itinerary, cravings, events on your dates, group wishlist and budgets.",
+  "id": ".",
+  "start_url": ".",
+  "scope": ".",
+  "display": "standalone",
+  "background_color": "#463c5e",
+  "theme_color": "#463c5e",
+  "icons": [{ "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
+}

@@ -3,6 +3,11 @@
 
 <head>
   <meta charset="UTF-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://unpkg.com https://www.gstatic.com https://apis.google.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://unpkg.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https:; connect-src 'self' https://nominatim.openstreetmap.org https://overpass-api.de https://*.overpass-api.de https://overpass.kumi.systems https://router.project-osrm.org https://query.wikidata.org https://demotiles.maplibre.org https://tile.openstreetmap.org https://server.arcgisonline.com https://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.googleapis.com https://unpkg.com; frame-src https://*.firebaseapp.com https://accounts.google.com; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'self'">
+  <link rel="manifest" href="manifest.webmanifest">
+  <meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default"><link rel="apple-touch-icon" href="icon.svg">
+
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="description"
     content="Plan your perfect trip with interactive maps, route planning, and discover amazing places along the way. From economy to luxury, find spots that match your budget.">
@@ -576,7 +581,7 @@
   <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js" defer></script>
   <script src="voyage-plus.js?v=20261223d" defer></script>
   <script src="voyage-fixes.js?v=20261223d" defer></script>
-  <script src="voyage-final.js?v=20261223e" defer></script>
+  <script src="voyage-final.js?v=20261223f" defer></script>
   <script src="firebase-voyage.js?v=20261223e" defer></script>
 </body>
 
