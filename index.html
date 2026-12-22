@@ -27,11 +27,12 @@
   <!-- Google Fonts -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link
+  <link rel="preload" as="style"
     href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Outfit:wght@500;600;700&display=swap"
-    rel="stylesheet">
+    onload="this.onload=null;this.rel='stylesheet'">
+  <noscript><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Outfit:wght@500;600;700&display=swap" rel="stylesheet"></noscript>
 
-  <link href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" rel="stylesheet">
+  <!-- MapLibre CSS/JS (~870KB) lazy-load only when the Vector map tab is opened -->
   <!-- Leaflet CSS -->
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
 
@@ -41,6 +42,10 @@
 </head>
 
 <body>
+  <div id="voyage-boot" role="status" style="position:fixed;inset:auto 12px 12px 12px;z-index:2000;background:#1b1533;color:#fff;border-radius:14px;padding:12px 16px;font:500 15px/1.45 system-ui,sans-serif;box-shadow:0 8px 30px rgba(0,0,0,.35)">
+    🧭 <strong>Voyage — Smart Trip Planner</strong><br>
+    <span id="voyage-boot-msg">Loading your planner… the route form above is ready to read; map and tools follow in a moment.</span>
+  </div>
   <noscript><p style="padding:16px">Voyage needs JavaScript to plan routes and itineraries.</p></noscript>
   <div class="app-container">
     <!-- Sidebar -->
@@ -569,21 +574,16 @@
     </button>
   </div>
 
-  <!-- Leaflet JS -->
+  <!-- Critical path only: Leaflet + core app/planner gate DOMContentLoaded.
+       meet/group/plus/expenses/fixes/final/firebase load after first paint
+       (idle or first interaction) via voyage-boot.js; MapLibre loads only
+       when its tab is opened. Deferred scripts block DOMContentLoaded, so
+       keeping this list short is what makes the page settle fast. -->
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" defer></script>
-
-  <!-- App Script -->
   <script src="app.js?v=20261223d" defer></script>
   <script src="planner.js?v=20261223d" defer></script>
   <script>window.VOYAGE_EVENTS_API_URL = window.VOYAGE_EVENTS_API_URL || '';</script>
-  <script src="meet.js?v=20261223d" defer></script>
-  <script src="group.js?v=20261223d" defer></script>
-  <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js" defer></script>
-  <script src="voyage-plus.js?v=20261223d" defer></script>
-  <script src="voyage-expenses.js?v=20261223g" defer></script>
-  <script src="voyage-fixes.js?v=20261223d" defer></script>
-  <script src="voyage-final.js?v=20261223f" defer></script>
-  <script src="firebase-voyage.js?v=20261223e" defer></script>
+  <script src="voyage-boot.js?v=20261223h" defer></script>
 </body>
 
 </html>

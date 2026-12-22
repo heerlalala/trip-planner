@@ -3,7 +3,7 @@
 const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
 const iso=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
 function future(days){const d=new Date();d.setDate(d.getDate()+days);return iso(d)}
-document.addEventListener('DOMContentLoaded',()=>{
+(document.readyState==='loading'?fn=>document.addEventListener('DOMContentLoaded',fn):fn=>fn())(()=>{
  const content=$('.sidebar-content'); if(!content)return;
  // Clean start + example + mode + tabs UI
  const bar=document.createElement('div');bar.className='voyage-fixes-bar';
@@ -55,8 +55,15 @@ document.addEventListener('DOMContentLoaded',()=>{
  new MutationObserver(()=>{const p=$('#itinerary-panel');if(p&&p.style.display!=='none'&&p.textContent.includes('Your')&&!jumped){jumped=true;tab='itinerary';apply()}}).observe(content,{childList:true,subtree:true,attributes:true,attributeFilter:['style']});
  // Pin soup cap: show first 40 markers, badge for rest (clustering-lite)
  const badge=document.createElement('div');badge.className='vf-pin-badge';badge.hidden=true;document.body.appendChild(badge);
- setInterval(()=>{const pins=$$('.leaflet-marker-icon');pins.forEach((p,i)=>p.style.display=i<40?'':'none');
-   badge.hidden=pins.length<=40;badge.textContent=pins.length>40?`📍 Showing 40 of ${pins.length} pins — zoom or filter to see more`:''},1500);
+ let pinQueued=false,pinCount=-1;
+ const capPins=()=>{pinQueued=false;const pins=$$('.leaflet-marker-icon');
+   if(pins.length===pinCount)return;pinCount=pins.length;
+   pins.forEach((p,i)=>p.style.display=i<40?'':'none');
+   badge.hidden=pins.length<=40;badge.textContent=pins.length>40?`📍 Showing 40 of ${pins.length} pins — zoom or filter to see more`:''};
+ const queueCap=()=>{if(!pinQueued&&!document.hidden){pinQueued=true;requestAnimationFrame(capPins)}};
+ const mapEl=document.getElementById('map');
+ if(mapEl)new MutationObserver(queueCap).observe(mapEl,{childList:true,subtree:true});
+ queueCap();
  apply();
 });
 })();

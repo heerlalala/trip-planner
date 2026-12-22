@@ -19,7 +19,7 @@ function checks(){
   ['Share/export ready',true]
  ];
 }
-document.addEventListener('DOMContentLoaded',()=>{
+(document.readyState==='loading'?fn=>document.addEventListener('DOMContentLoaded',fn):fn=>fn())(()=>{
  const content=$('.sidebar-content'); if(!content)return;
  const card=document.createElement('section');card.className='glass-card voyage-confirm-card';card.id='voyage-confirm-card';card.dataset.vfTab='itinerary';
  card.setAttribute('aria-labelledby','voyage-confirm-title');
@@ -30,13 +30,19 @@ document.addEventListener('DOMContentLoaded',()=>{
  <div class="vf-row"><button type="button" id="voyage-copy">📋 Copy plan</button><button type="button" id="voyage-download">⬇️ Download .txt</button><button type="button" id="voyage-print">🖨️ Print</button></div>
  <p class="vf-note" id="voyage-confirm-status" role="status" aria-live="polite"></p>`;
  const itin=$('#itinerary-panel'); if(itin&&itin.parentNode)itin.parentNode.insertBefore(card,itin.nextSibling); else content.appendChild(card);
- function render(){const ul=$('#voyage-checklist');ul.innerHTML=checks().map(([n,ok])=>`<li>${ok?'✅':'⬜'} ${n}</li>`).join('');
+ let lastCheckHtml='';
+ function render(){const ul=$('#voyage-checklist');if(!ul)return;
+  const html=checks().map(([n,ok])=>`<li>${ok?'✅':'⬜'} ${n}</li>`).join('');
+  if(html===lastCheckHtml)return;lastCheckHtml=html;ul.innerHTML=html;
   const all=checks().every(c=>c[1]);$('#voyage-confirm-status').textContent=all?'Ready to confirm — copy or download your plan.':'Finish the unticked checks, then export.';}
  $('#voyage-warn-ok').addEventListener('change',e=>{e.target.checked?localStorage.setItem('voyage.warningsReviewed','1'):localStorage.removeItem('voyage.warningsReviewed');render()});
  $('#voyage-copy').addEventListener('click',async()=>{try{await navigator.clipboard.writeText(summary());$('#voyage-confirm-status').textContent='Plan copied.'}catch(e){$('#voyage-confirm-status').textContent='Copy blocked by browser — use Download.'}});
  $('#voyage-download').addEventListener('click',()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([summary()],{type:'text/plain'}));a.download='voyage-itinerary.txt';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000)});
  $('#voyage-print').addEventListener('click',()=>window.print());
- new MutationObserver(render).observe(content,{childList:true,subtree:true,characterData:true});
+ let renderQueued=false;
+ new MutationObserver(muts=>{if(muts.every(m=>card.contains(m.target)))return;
+  if(!renderQueued){renderQueued=true;requestAnimationFrame(()=>{renderQueued=false;render()})}})
+  .observe(content,{childList:true,subtree:true,characterData:true});
  document.addEventListener('change',render); render();
  // Keyboard: "/" focuses destination, Esc closes open modals/dropdowns
  document.addEventListener('keydown',e=>{if(e.key==='/'&&!/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)){e.preventDefault();$('#destination-search')?.focus()}
@@ -95,10 +101,12 @@ async function guardShareHash(){const m=/(?:^#|&)trip=([^&]+)/.exec(location.has
   const b=$('#shared-banner');if(b){b.style.display='';b.textContent='⚠️ That shared-trip link is too large to open safely — ask your friend to copy it again.'}
   recordError('Oversized share link rejected','share-guard');return false}return true}
 /* --- community: show highlights for the chosen destination first --- */
-let showAllCommunity=false,filtering=false;
+let showAllCommunity=false,filtering=false,lastFilterSig='';
 const cityMatch=(city,dest)=>{city=norm(city);dest=norm(dest);if(!dest)return true;
  const head=dest.split(',')[0].trim();return !!city&&(city.includes(head)||head.includes(city.split(',')[0].trim()))};
-function filterCommunity(){const el=$('#vp-community');if(!el||filtering)return;filtering=true;
+function filterCommunity(){const el=$('#vp-community');if(!el||filtering)return;
+ const sig=(($('#destination-search')||{}).value||'')+'|'+showAllCommunity+'|'+el.querySelectorAll('.vp-highlight').length;
+ if(sig===lastFilterSig)return;lastFilterSig=sig;filtering=true;
  try{const dest=($('#destination-search')||{}).value||'';let hidden=0,shown=0;
   el.querySelectorAll('.vp-highlight').forEach(h=>{const small=h.querySelector('small');
    const city=small?small.textContent.split('·')[0]:'';
@@ -141,7 +149,7 @@ function downloadICS(){const start=(window.VoyagePlanner&&VoyagePlanner.getTripS
  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([buildICS(plan,start,dest)],{type:'text/calendar'}));
  a.download='voyage-itinerary.ics';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000);
  const s=$('#voyage-confirm-status');if(s)s.textContent='Calendar file downloaded — import it into Google/Apple Calendar.'}
-document.addEventListener('DOMContentLoaded',()=>{guardShareHash();pruneWishRows();
+(document.readyState==='loading'?fn=>document.addEventListener('DOMContentLoaded',fn):fn=>fn())(()=>{guardShareHash();pruneWishRows();
  const row=$('#voyage-confirm-card .vf-row');
  if(row&&!$('#voyage-ics')){const b=document.createElement('button');b.type='button';b.id='voyage-ics';
   b.textContent='📅 Calendar .ics';b.onclick=downloadICS;row.appendChild(b);

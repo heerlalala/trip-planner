@@ -12,7 +12,7 @@ function titleFrom(b){try{const t=JSON.parse(b['voyage.trip.v1']||'{}');const d=
 function render(){
  const e=$('#fb-body');if(!e)return;
  if(!user){e.innerHTML='<p class="style-hint">Sign in to save trips to the cloud and plan with collaborators. Signed out, everything still works on this device.</p><button type="button" class="craving-go" id="fb-signin">Sign in with Google</button>';
-  $('#fb-signin').onclick=signIn;return}
+  $('#fb-signin').onclick=()=>{status('Loading cloud sign-in…');ensureSdk().then(signIn).catch(()=>status('Cloud unavailable — local planning works.'))};return}
  e.innerHTML='<p class="style-hint">Signed in as <b>'+esc(user.displayName||user.email)+'</b></p>'+
  '<div class="group-share-row"><button type="button" class="craving-go" id="fb-save">☁️ Save trip to cloud</button><button type="button" class="craving-go" id="fb-signout">Sign out</button></div>'+
  '<div id="fb-trips" aria-live="polite">Loading your trips…</div>'+
@@ -68,20 +68,34 @@ function inject(){
  host.insertBefore(card,host.firstChild);
 }
 function loadScript(src){return new Promise((res,rej)=>{const s=document.createElement('script');s.src=src;s.onload=res;s.onerror=rej;document.head.appendChild(s)})}
-async function init(){
- inject();render();
- try{
+let sdkPromise=null;
+function ensureSdk(){
+ if(auth&&db)return Promise.resolve();
+ if(sdkPromise)return sdkPromise;
+ sdkPromise=(async()=>{
   await loadScript('https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js');
-  await loadScript('https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js');
-  await loadScript('https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js');
+  await Promise.all([
+   loadScript('https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js'),
+   loadScript('https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js')]);
   firebase.initializeApp(config);auth=firebase.auth();db=firebase.firestore();
   try{await db.enablePersistence({synchronizeTabs:true})}catch(e){}
   auth.onAuthStateChanged(async u=>{user=u;render();
    if(u){try{await db.collection('users').doc(u.uid).set({email:(u.email||'').toLowerCase(),name:u.displayName||'',updatedAt:firebase.firestore.FieldValue.serverTimestamp()},{merge:true})}catch(e){}
     status('Cloud ready ✓');}
   });
-  setInterval(()=>{if(user&&currentTripId)save(false)},30000);
- }catch(e){status('Cloud unavailable offline — local planning works.');const b=$('#fb-body');if(b)b.innerHTML='<p class="style-hint">Offline / cloud unavailable. Your trip is saved on this device.</p>'}
+  setInterval(()=>{if(user&&currentTripId&&!document.hidden)save(false)},30000);
+ })();
+ sdkPromise.catch(()=>{sdkPromise=null});
+ return sdkPromise;
+}
+function init(){
+ inject();render();
+ /* Signed-out visitors never download the Firebase SDKs: load them only
+    for a returning signed-in user, or when Sign in is tapped. */
+ let returning=false;
+ try{for(let i=0;i<localStorage.length;i++){const k=localStorage.key(i);
+  if(k&&k.startsWith('firebase:authUser:')){returning=true;break}}}catch(e){}
+ if(returning)ensureSdk().catch(()=>{status('Cloud unavailable offline — local planning works.')});
 }
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',init);else init();
 window.VoyageFirebase={save:()=>save(true),get user(){return user},get tripId(){return currentTripId}};

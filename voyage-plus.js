@@ -49,19 +49,32 @@ function community(){
  };
  render(); el.onclick=e=>{const i=e.target.dataset?.cdel;if(i!==undefined){const a=load();a.splice(+i,1);localStorage.setItem(key,JSON.stringify(a));render()}};
 }
-let mapLibre=null;
-function vectorMap(){
- const el=$('#vp-map'); if(!el||mapLibre||!window.maplibregl)return;
+let mapLibre=null,mapLibreLoading=null;
+function loadMapLibre(){
+ if(window.maplibregl)return Promise.resolve();
+ if(mapLibreLoading)return mapLibreLoading;
+ const css=document.createElement('link');css.rel='stylesheet';
+ css.href='https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css';document.head.appendChild(css);
+ mapLibreLoading=new Promise((res,rej)=>{const s=document.createElement('script');
+  s.src='https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js';
+  s.onload=res;s.onerror=rej;document.head.appendChild(s)});
+ return mapLibreLoading;
+}
+async function vectorMap(){
+ const el=$('#vp-map'); if(!el||mapLibre)return;
+ if(!window.maplibregl){el.innerHTML='<p class="style-hint">Loading vector map…</p>';
+  try{await loadMapLibre()}catch(e){el.innerHTML='<p class="style-hint">Vector map could not load — main map still works.</p>';return}
+  el.innerHTML=''}
  try{mapLibre=new maplibregl.Map({container:'vp-map',style:'https://demotiles.maplibre.org/style.json',center:[78.9,21.1],zoom:4});
  mapLibre.addControl(new maplibregl.NavigationControl(),'top-right');
  const centre=async()=>{try{const s=JSON.parse(localStorage.getItem('voyage.trip.v1')||'{}');const stops=s.stops||s.route?.stops||[];const last=stops[stops.length-1];if(last&&last.lat){mapLibre.flyTo({center:[last.lon,last.lat],zoom:11});return}const d=dest();if(d){const r=await fetch('https://nominatim.openstreetmap.org/search?format=json&limit=1&q='+encodeURIComponent(d));const j=await r.json();if(j[0])mapLibre.flyTo({center:[+j[0].lon,+j[0].lat],zoom:11})}}catch(e){}};
  mapLibre.on('load',centre); setTimeout(centre,600);}catch(e){el.innerHTML='<p class="style-hint">Vector map could not load — main map still works.</p>'}
 }
 function refresh(){compare();forYou();community()}
-document.addEventListener('DOMContentLoaded',()=>{
+(document.readyState==='loading'?fn=>document.addEventListener('DOMContentLoaded',fn):fn=>fn())(()=>{
  $$('.vp-tab').forEach(b=>b.onclick=()=>{$$('.vp-tab').forEach(x=>x.classList.toggle('active',x===b));$$('.vp-pane').forEach(p=>p.hidden=p.id!=='vp-'+b.dataset.vp);if(b.dataset.vp==='maplibre')setTimeout(vectorMap,50);refresh()});
  ['destination-search','origin-search'].forEach(id=>document.getElementById(id)?.addEventListener('change',refresh));
  document.addEventListener('change',e=>{if(e.target.name==='travel-style')refresh()});
- setInterval(()=>{if(document.activeElement&&/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName))return;const v=$('#vp-chosen')?.value;compare();forYou();if(v&&$('#vp-chosen'))$('#vp-chosen').value=v},8000); refresh();
+ refresh(); /* no polling: tab clicks + change events above refresh this card */
 });
 })();
