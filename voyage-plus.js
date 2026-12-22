@@ -62,6 +62,6 @@ document.addEventListener('DOMContentLoaded',()=>{
  $$('.vp-tab').forEach(b=>b.onclick=()=>{$$('.vp-tab').forEach(x=>x.classList.toggle('active',x===b));$$('.vp-pane').forEach(p=>p.hidden=p.id!=='vp-'+b.dataset.vp);if(b.dataset.vp==='maplibre')setTimeout(vectorMap,50);refresh()});
  ['destination-search','origin-search'].forEach(id=>document.getElementById(id)?.addEventListener('change',refresh));
  document.addEventListener('change',e=>{if(e.target.name==='travel-style')refresh()});
- setInterval(()=>{compare();forYou()},8000); refresh();
+ setInterval(()=>{if(document.activeElement&&/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName))return;const v=$('#vp-chosen')?.value;compare();forYou();if(v&&$('#vp-chosen'))$('#vp-chosen').value=v},8000); refresh();
 });
 })();

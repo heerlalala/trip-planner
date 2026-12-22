@@ -3176,3 +3176,9 @@ h4 {
 .vf-tabs{display:flex;gap:6px;flex-wrap:wrap}.vf-note{color:#cfc9e8;font-size:.8rem;margin:8px 2px 0}
 .fix-warnings-btn{width:100%;margin:8px 0;padding:10px;border-radius:12px;border:0;background:#ffd166;color:#332200;font-weight:700;cursor:pointer}
 .vf-pin-badge{position:fixed;right:14px;bottom:14px;z-index:999;background:#1b1533;color:#fff;padding:8px 12px;border-radius:999px;font-size:.82rem;box-shadow:0 4px 18px rgba(0,0,0,.35)}
+
+/* Final polish */
+:focus-visible{outline:3px solid #f2c14e;outline-offset:2px}
+.voyage-confirm-card ul{list-style:none;padding:0;margin:10px 0;display:grid;gap:6px}
+@media print{.sidebar-toggle-btn,.mobile-menu-toggle,.vf-tabs,.leaflet-control{display:none!important}.sidebar{width:100%!important;position:static!important}.app-container{display:block!important}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important;scroll-behavior:auto!important}}

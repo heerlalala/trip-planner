@@ -6,7 +6,11 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="description"
     content="Plan your perfect trip with interactive maps, route planning, and discover amazing places along the way. From economy to luxury, find spots that match your budget.">
-  <title>Voyage - Smart Trip Planner</title>
+  <title>Voyage — Smart Trip Planner</title>
+  <meta name="theme-color" content="#463c5e"><meta property="og:title" content="Voyage — Smart Trip Planner">
+  <meta property="og:description" content="Plan the whole trip together: routes, timed itinerary, cravings, events on your dates, group wishlist and budgets.">
+  <meta property="og:type" content="website"><meta name="twitter:card" content="summary">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E🧭%3C/text%3E%3C/svg%3E">
 
   <!-- Warm up connections to third-party origins used on first paint / first interaction -->
   <link rel="preconnect" href="https://unpkg.com" crossorigin>
@@ -28,10 +32,11 @@
 
   <!-- App Styles -->
   <!-- Bump ?v= on every deploy so browsers never mix new/old JS -->
-  <link rel="stylesheet" href="styles.css?v=20261223b">
+  <link rel="stylesheet" href="styles.css?v=20261223c">
 </head>
 
 <body>
+  <noscript><p style="padding:16px">Voyage needs JavaScript to plan routes and itineraries.</p></noscript>
   <div class="app-container">
     <!-- Sidebar -->
     <aside class="sidebar">
@@ -563,14 +568,15 @@
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" defer></script>
 
   <!-- App Script -->
-  <script src="app.js?v=20261223b" defer></script>
-  <script src="planner.js?v=20261223b" defer></script>
+  <script src="app.js?v=20261223c" defer></script>
+  <script src="planner.js?v=20261223c" defer></script>
   <script>window.VOYAGE_EVENTS_API_URL = window.VOYAGE_EVENTS_API_URL || '';</script>
-  <script src="meet.js?v=20261223b" defer></script>
-  <script src="group.js?v=20261223b" defer></script>
+  <script src="meet.js?v=20261223c" defer></script>
+  <script src="group.js?v=20261223c" defer></script>
   <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js" defer></script>
-  <script src="voyage-plus.js?v=20261223b" defer></script>
-  <script src="voyage-fixes.js?v=20261223b" defer></script>
+  <script src="voyage-plus.js?v=20261223c" defer></script>
+  <script src="voyage-fixes.js?v=20261223c" defer></script>
+  <script src="voyage-final.js?v=20261223c" defer></script>
 </body>
 
 </html>
