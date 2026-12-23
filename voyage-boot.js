@@ -8,7 +8,7 @@
    core app is interactive, then is removed. */
 (function () {
   'use strict';
-  var V = '?v=20261223k';
+  var V = '?v=20261223l';
   var LAZY = [
     'meet.js' + V,
     'group.js' + V,

@@ -39,6 +39,9 @@
     '#vp2-quick button{flex:1;min-height:48px;border:0;border-radius:12px;background:rgba(255,255,255,.12);color:#fff;font-weight:700;font-size:.92rem}',
     'body{padding-bottom:76px}.duration-btn,.widget-close,.craving-chip{min-width:44px;min-height:44px}}',
     '@media(prefers-reduced-motion:reduce){.vp2-bar i{transition:none}}',
+    '@media(max-width:768px){.glass-card,.sidebar{backdrop-filter:none!important;-webkit-backdrop-filter:none!important}',
+    '.vp-mini,.vp-btn,.vp-link,.group-wish-row .ev-actions button,.mobile-menu-toggle{min-height:44px!important;min-width:44px}',
+    '#sidebar-toggle{display:none!important}.sidebar-content{overscroll-behavior:contain}}',
     '@media print{#vp2-quick,#vp2-toast,#vp2-offline,.vp2-onboard{display:none!important}}'
   ].join('');
   var style = document.createElement('style'); style.id = 'voyage-polish-css'; style.textContent = css;
@@ -306,6 +309,25 @@
         var t = $('.vf-tabs [data-tab="friends"]'); if (t) t.click();
         setTimeout(function () { var n = $('#group-name'); if (n) { n.focus(); n.scrollIntoView({ block: 'center' }); } }, 80);
       });
+    }
+
+    /* Voyage Plus tab semantics + shared/mobile first view */
+    $$('.vp-tab').forEach(function (b) {
+      b.setAttribute('role', 'tab');
+      b.setAttribute('aria-selected', b.classList.contains('active') ? 'true' : 'false');
+      b.addEventListener('click', function () {
+        $$('.vp-tab').forEach(function (x) { x.setAttribute('aria-selected', x === b ? 'true' : 'false'); });
+      });
+    });
+    $$('.vp-pane').forEach(function (p) { p.setAttribute('role', 'tabpanel'); });
+    if ((shared || !read(KEY)) && window.innerWidth <= 768) {
+      var menu = $('#mobile-menu-toggle');
+      var contentEl = $('.sidebar-content');
+      if (menu && contentEl && getComputedStyle(contentEl).display === 'none') menu.click();
+      if (shared) {
+        var friendsTab = $('.vf-tabs [data-tab="friends"]');
+        if (friendsTab) friendsTab.click();
+      }
     }
 
     /* Lazy images anywhere they appear later */
