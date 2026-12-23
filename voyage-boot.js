@@ -8,7 +8,7 @@
    core app is interactive, then is removed. */
 (function () {
   'use strict';
-  var V = '?v=20261223j';
+  var V = '?v=20261223k';
   var LAZY = [
     'meet.js' + V,
     'group.js' + V,
@@ -16,7 +16,8 @@
     'voyage-expenses.js' + V,
     'voyage-fixes.js' + V,
     'voyage-final.js' + V,
-    'firebase-voyage.js' + V
+    'firebase-voyage.js' + V,
+    'voyage-polish.js' + V
   ];
   var started = false;
 
