@@ -8,7 +8,7 @@
    core app is interactive, then is removed. */
 (function () {
   'use strict';
-  var V = '?v=20261223h';
+  var V = '?v=20261223i';
   var LAZY = [
     'meet.js' + V,
     'group.js' + V,
@@ -57,6 +57,9 @@
     setTimeout(hideShell, 8000);
   }
 
+  if ('serviceWorker' in navigator && location.protocol === 'https:') {
+    window.addEventListener('load', function () { navigator.serviceWorker.register('sw.js').catch(function () {}); });
+  }
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', onReady);
   } else {
