@@ -1,7 +1,7 @@
 /* Voyage service worker — network-first shell cache (23 Dec 2026).
    Always tries network first so updates/deployments are never stale;
    cache only helps repeat/offline loads. API/Firebase requests bypass. */
-const CACHE = 'voyage-shell-v20261223i';
+const CACHE = 'voyage-shell-v20261223j';
 const SHELL = ['./', 'index.html', 'styles.css', 'app.js', 'planner.js', 'voyage-boot.js', 'icon.svg', 'manifest.webmanifest'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim())); });

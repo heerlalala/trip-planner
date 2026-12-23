@@ -150,7 +150,7 @@
         if (kind === 'g') {
             if (typeof DecompressionStream === 'undefined') throw new Error('This browser cannot open compressed trip links. Try Chrome/Safari updated.');
             const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
-            json = await new Response(stream).text();
+            const reader=stream.getReader();let total=0;const chunks=[];while(true){const{done,value}=await reader.read();if(done)break;total+=value.length;if(total>262144)throw new Error('Link is too large.');chunks.push(value)}json=new TextDecoder().decode(await new Blob(chunks).arrayBuffer());
         } else if (kind === 'u') {
             json = new TextDecoder().decode(bytes);
         } else {

@@ -29,7 +29,7 @@ function future(days){const d=new Date();d.setDate(d.getDate()+days);return iso(
    $$('.vf-mode').forEach(b=>b.classList.toggle('active',b.dataset.mode===mode));
    $$('.vf-tabs button').forEach(b=>b.classList.toggle('active',b.dataset.tab===tab));
    $$('.sidebar-content > .glass-card').forEach(c=>{
-     let show=c.dataset.vfTab===tab;
+     let show=(c.dataset.vfTab||'plan')===tab;
      if(c.id==='meet-card'&&mode!=='meet')show=false;
      if(mode==='meet'&&['route-card'].some(x=>c.classList.contains(x)))show=false;
      if(mode==='meet'&&tab==='plan'&&c.id!=='meet-card'&&c.dataset.vfTab==='plan')show=false;
@@ -44,11 +44,11 @@ function future(days){const d=new Date();d.setDate(d.getDate()+days);return iso(
    const m=e.target.closest('[data-mode]'),t=e.target.closest('[data-tab]');
    if(m){mode=m.dataset.mode;if(mode==='route'){const cb=$('#meet-enabled');if(cb&&cb.checked){cb.checked=false;cb.dispatchEvent(new Event('change',{bubbles:true}))}}tab=mode==='meet'?'friends':'plan';apply()}
    if(t){tab=t.dataset.tab;apply();content.scrollTop=0}
-   if(e.target.id==='vf-clean'){Object.keys(localStorage).filter(k=>k.startsWith('voyage')).forEach(k=>localStorage.removeItem(k));location.hash='';location.reload()}
+   if(e.target.id==='vf-clean'){if(!confirm('Start clean? This deletes the trip, expenses and wishlist on this device. Cloud trips stay saved.'))return;Object.keys(localStorage).filter(k=>k.startsWith('voyage')).forEach(k=>localStorage.removeItem(k));location.hash='';location.reload()}
    if(e.target.id==='vf-example'){mode='meet';tab='friends';apply();$('#meet-example')?.click();const cb=$('#meet-enabled');if(cb&&!cb.checked){cb.checked=true;cb.dispatchEvent(new Event('change',{bubbles:true}))}apply()}
  });
  // Future dates, never past; clear stale example identity on clean route start
- ['meet-start','events-start'].forEach(id=>{const el=document.getElementById(id);if(!el)return;el.min=iso(new Date());if(!el.value||el.value<iso(new Date()))el.value=future(14)});
+ ['meet-start','events-start'].forEach(id=>{const el=document.getElementById(id);if(!el)return;el.min=iso(new Date())});
  const gn=$('#group-name'); 
  // When itinerary appears, jump to Itinerary tab once
  let jumped=false;

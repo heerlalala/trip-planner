@@ -7,7 +7,7 @@ let auth=null,db=null,user=null,currentTripId=localStorage.getItem('voyage.cloud
 const $=s=>document.querySelector(s);
 function esc(s){return String(s||'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
 function status(m){const e=$('#fb-status');if(e)e.textContent=m}
-function bundle(){const o={};for(let i=0;i<localStorage.length;i++){const k=localStorage.key(i);if(k&&k.startsWith('voyage.')&&k!=='voyage.cloudTripId')o[k]=localStorage.getItem(k)}return o}
+const ALLOW=['voyage.trip.v1','voyage.extras.v1','voyage.meet.v1','voyage.group.wishlist.v1','voyage.group.name.v1','voyage.group.tombstones.v1','voyage.plan.prefs.v1','voyage.expenses.v1','voyage.mode','voyage-community-v1','voyage-choices-v1'];function bundle(){const o={};ALLOW.forEach(k=>{const v=localStorage.getItem(k);if(v!=null)o[k]=v});return o}
 function titleFrom(b){try{const t=JSON.parse(b['voyage.trip.v1']||'{}');const d=t.destination&&t.destination.name,o=t.origin&&t.origin.name;if(o&&d)return o+' → '+d;if(d)return 'Trip to '+d}catch(e){}return 'My Voyage trip'}
 function render(){
  const e=$('#fb-body');if(!e)return;
@@ -29,9 +29,9 @@ async function save(manual){
  const b=bundle(),h=JSON.stringify(b);
  if(!manual&&h===lastHash)return;
  try{
-  const data={title:titleFrom(b),ownerId:user.uid,bundle:b,updatedAt:firebase.firestore.FieldValue.serverTimestamp(),updatedBy:user.email};
+  if(h.length>900000){status('Trip too large to sync — saved on this device.');return}const data={title:titleFrom(b),bundle:b,updatedAt:firebase.firestore.FieldValue.serverTimestamp(),updatedBy:user.email};
   if(currentTripId){await db.collection('trips').doc(currentTripId).set(data,{merge:true})}
-  else{data.memberIds=[user.uid];data.createdAt=firebase.firestore.FieldValue.serverTimestamp();const ref=await db.collection('trips').add(data);currentTripId=ref.id;localStorage.setItem('voyage.cloudTripId',currentTripId)}
+  else{data.ownerId=user.uid;data.memberIds=[user.uid];data.createdAt=firebase.firestore.FieldValue.serverTimestamp();const ref=await db.collection('trips').add(data);currentTripId=ref.id;localStorage.setItem('voyage.cloudTripId',currentTripId)}
   lastHash=h;status('Saved to cloud ✓ '+new Date().toLocaleTimeString());if(manual)listTrips();
  }catch(e){status('Cloud save failed ('+e.message+') — saved on this device.')}
 }
@@ -46,7 +46,7 @@ async function listTrips(){
 }
 async function load(id){
  try{const doc=await db.collection('trips').doc(id).get();if(!doc.exists)return status('Trip not found.');
-  const b=doc.data().bundle||{};Object.keys(b).forEach(k=>localStorage.setItem(k,b[k]));
+  if(!confirm('Open this cloud trip? It replaces the trip on this device.'))return;const b=doc.data().bundle||{};ALLOW.forEach(k=>localStorage.removeItem(k));Object.keys(b).filter(k=>ALLOW.includes(k)).forEach(k=>localStorage.setItem(k,b[k]));
   localStorage.setItem('voyage.cloudTripId',id);status('Opening cloud trip…');location.reload();
  }catch(e){status('Open failed: '+e.message)}
 }
@@ -63,7 +63,7 @@ async function invite(){
 }
 function inject(){
  const host=document.querySelector('.sidebar-content');if(!host||$('#fb-card'))return;
- const card=document.createElement('div');card.className='glass-card';card.id='fb-card';
+ const card=document.createElement('div');card.className='glass-card';card.id='fb-card';card.dataset.vfTab='friends';
  card.innerHTML='<div class="glass-card-header"><div class="icon">☁️</div><h3>Cloud & collaborators</h3></div><div id="fb-body"></div><div class="events-status" id="fb-status" aria-live="polite"></div>';
  host.insertBefore(card,host.firstChild);
 }

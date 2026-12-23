@@ -8,7 +8,7 @@
    core app is interactive, then is removed. */
 (function () {
   'use strict';
-  var V = '?v=20261223i';
+  var V = '?v=20261223j';
   var LAZY = [
     'meet.js' + V,
     'group.js' + V,
@@ -25,19 +25,18 @@
     if (shell) shell.remove();
   }
 
-  function loadNext(i) {
-    if (i >= LAZY.length) return;
-    var s = document.createElement('script');
-    s.src = LAZY[i];
-    s.onload = function () { loadNext(i + 1); };
-    s.onerror = function () { loadNext(i + 1); }; /* one failure must not block the rest */
-    document.body.appendChild(s);
+  function loadNext() {
+    LAZY.forEach(function (src) {
+      var s = document.createElement('script');
+      s.src = src; s.async = false; /* parallel download, ordered execution */
+      document.body.appendChild(s);
+    });
   }
 
   function start() {
     if (started) return;
     started = true;
-    loadNext(0);
+    loadNext();
   }
 
   /* Core scripts are deferred ahead of this file, so by DOMContentLoaded the
